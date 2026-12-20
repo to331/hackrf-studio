@@ -34,6 +34,8 @@ for cname, cnote, items in cats:
             rate = 4e6
         elif p.mode == "AIS":
             rate = 2e6
+        elif p.mode in ("FPV", "RID"):
+            rate = 20e6
         r += 1
         ws.append([
             r - 1, p.freq / 1e6,
@@ -96,7 +98,7 @@ for j, b in enumerate(["MF", "HF", "VHF", "UHF", "SHF"]):
 ss.append([])
 ss.append(["By mode", "Entries"])
 mode_hdr = band_hdr + 7
-modes = ["WFM", "NFM", "AM", "USB", "LSB", "CW", "ADSB", "AIS", "VIEW"]
+modes = ["WFM", "NFM", "AM", "USB", "LSB", "CW", "ADSB", "AIS", "FPV", "RID", "VIEW"]
 for j, m in enumerate(modes):
     rr = mode_hdr + 1 + j
     ss.append([m, f'=COUNTIF(Frequencies!$H$2:$H${last},A{rr})'])
@@ -105,7 +107,8 @@ ss.append(["By built-in decoder / tool", "Entries"])
 dec_hdr = mode_hdr + len(modes) + 2
 tools = [("Scanner (range)", "Scanner*"), ("RDS", "*RDS*"), ("Tone codes", "*Tone codes*"),
          ("Morse code", "*Morse*"), ("APRS / AX.25", "*APRS*"), ("SAME weather alerts", "*SAME*"),
-         ("ADS-B", "*ADS-B*"), ("AIS", "*AIS ships*"), ("Spectrum view", "*Spectrum view*")]
+         ("ADS-B", "*ADS-B*"), ("AIS", "*AIS ships*"), ("FPV video", "*FPV video*"),
+         ("Drone Remote ID", "*Remote ID*"), ("Spectrum view", "*Spectrum view*")]
 for j, (label, pat) in enumerate(tools):
     ss.append([label, f'=COUNTIF(Frequencies!$J$2:$J${last},"{pat}")'])
 for row in ss.iter_rows():
@@ -134,7 +137,8 @@ lines = [
     ("Columns", True),
     ("Frequency (MHz): centre frequency to tune. Radio band and 1/4-wave antenna are formulas from it.", False),
     ("Range end / Scan step: filled for range entries; double-click one in the app and the Scanner sweeps the range.", False),
-    ("Mode in app: WFM, NFM, AM, USB, LSB, CW (Morse); ADSB and AIS open the map; VIEW is spectrum/waterfall only.", False),
+    ("Mode in app: WFM, NFM, AM, USB, LSB, CW (Morse); ADSB, AIS and RID (drone Remote ID) open the map; "
+     "FPV opens the analog video viewer; VIEW is spectrum/waterfall only.", False),
     ("Built-in decoder / tool: what HackRF Studio decodes there. FM decodes RDS, narrowband FM shows CTCSS/DCS/DTMF tones.", False),
     ("Other software: free programs that decode signals the app only shows (most work with HackRF).", False),
     ("Channel bandwidth (kHz): the app's listening filter for that entry (the mode's default unless noted).", False),

@@ -1,5 +1,5 @@
-"""Map tab: live Leaflet map (Qt WebEngine) of aircraft (ADS-B), ships (AIS) and
-APRS stations, with a sortable table for each."""
+"""Map tab: live Leaflet map (Qt WebEngine) of aircraft (ADS-B), ships (AIS), APRS
+stations and drones (Remote ID), with a sortable table for each."""
 from __future__ import annotations
 
 import json
@@ -38,6 +38,10 @@ SHIP_KEYS = ["name", "mmsi", "type", "flag", "speed", "course", "status", "desti
 APRS_COLUMNS = ["Callsign", "Type", "Comment", "Speed (mph)", "Course (°)", "Via", "Latitude", "Longitude",
                 "Packets", "Seen (s ago)"]
 APRS_KEYS = ["call", "kind", "text", "speed", "course", "via", "lat", "lon", "packets", "age"]
+DRONE_COLUMNS = ["Drone ID", "Type", "Status", "Height (m)", "Speed (m/s)", "Heading (°)", "Pilot distance (m)",
+                 "Operator ID", "Heard via", "Signal (dBFS)", "Latitude", "Longitude", "Msgs", "Seen (s ago)"]
+DRONE_KEYS = ["id", "ua_type", "status", "height", "speed", "track", "pilot_dist", "operator_id", "via", "rssi",
+              "lat", "lon", "msgs", "age"]
 
 
 class _NumItem(QtWidgets.QTableWidgetItem):
@@ -56,11 +60,16 @@ class AircraftView(QtWidgets.QWidget):
     aisStartRequested = QtCore.Signal()
     aisStopRequested = QtCore.Signal()
 
-    def __init__(self, tracker: AdsbTracker, settings: QtCore.QSettings, ships=None, aprs=None, parent=None):
+    droneStartRequested = QtCore.Signal()
+    droneStopRequested = QtCore.Signal()
+
+    def __init__(self, tracker: AdsbTracker, settings: QtCore.QSettings, ships=None, aprs=None, drones=None,
+                 parent=None):
         super().__init__(parent)
         self.tracker = tracker
         self.ships = ships          # AisTracker
         self.aprs = aprs            # AprsTracker
+        self.drones = drones        # remoteid.DroneTracker
         self.settings = settings
         self._map_ready = False
 
@@ -80,6 +89,12 @@ class AircraftView(QtWidgets.QWidget):
                                 "and puts ships, base stations and buoys on the map.")
         self.ais_btn.toggled.connect(lambda on: (self.aisStartRequested if on else self.aisStopRequested).emit())
         bar.addWidget(self.ais_btn)
+        self.rid_btn = QtWidgets.QPushButton("🛸 Start Remote ID receiver")
+        self.rid_btn.setCheckable(True)
+        self.rid_btn.setToolTip("Listens for drone Remote ID broadcasts (Bluetooth and Wi-Fi) and puts\n"
+                                "drones and their pilots on the map. More options on the Drones tab.")
+        self.rid_btn.toggled.connect(lambda on: (self.droneStartRequested if on else self.droneStopRequested).emit())
+        bar.addWidget(self.rid_btn)
         bar.addSpacing(16)
         bar.addWidget(QtWidgets.QLabel("Receiver location  lat"))
         self.lat_edit = QtWidgets.QLineEdit(str(settings.value("home_lat", "")))
@@ -133,10 +148,14 @@ class AircraftView(QtWidgets.QWidget):
         self.aprs_table = self._make_table(APRS_COLUMNS)
         self.aprs_table.cellClicked.connect(
             lambda r, _c: self._focus(self.aprs_table, r, 0, "focusAprs"))
+        self.drone_table = self._make_table(DRONE_COLUMNS)
+        self.drone_table.cellClicked.connect(
+            lambda r, _c: self._focus(self.drone_table, r, 0, "focusDrone"))
         self.lists = QtWidgets.QTabWidget()
         self.lists.addTab(self.table, "Aircraft")
         self.lists.addTab(self.ship_table, "Ships (AIS)")
         self.lists.addTab(self.aprs_table, "APRS stations")
+        self.lists.addTab(self.drone_table, "Drones (Remote ID)")
         split.addWidget(self.lists)
         split.setSizes([600, 250])
         v.addWidget(split)
@@ -162,6 +181,12 @@ class AircraftView(QtWidgets.QWidget):
             self.ships.clear()
         if self.aprs:
             self.aprs.clear()
+        if self.drones:
+            self.drones.clear()
+
+    def focus_drone(self, drone_id: str):
+        self.lists.setCurrentWidget(self.drone_table)
+        self._js(f"focusDrone({json.dumps(drone_id)})")
 
     def _focus(self, table, row, col, fn):
         item = table.item(row, col)
@@ -213,6 +238,12 @@ class AircraftView(QtWidgets.QWidget):
         self.ais_btn.setText("■ Stop AIS receiver" if on else "⚓ Start AIS receiver")
         self.ais_btn.blockSignals(False)
 
+    def set_rid_running(self, on: bool):
+        self.rid_btn.blockSignals(True)
+        self.rid_btn.setChecked(on)
+        self.rid_btn.setText("■ Stop Remote ID receiver" if on else "🛸 Start Remote ID receiver")
+        self.rid_btn.blockSignals(False)
+
     def refresh(self, receiver_stats: str = ""):
         snap = self.tracker.snapshot()
         self._js(f"updateAircraft({json.dumps(snap)})")
@@ -233,6 +264,12 @@ class AircraftView(QtWidgets.QWidget):
             self._fill(self.aprs_table, APRS_KEYS, st, numeric_from=3, text_cols={5})
             if st:
                 parts.append(f"{len(st)} APRS stations")
+        if self.drones is not None:
+            dr = self.drones.snapshot()
+            self._js(f"updateDrones({json.dumps(dr)})")
+            self._fill(self.drone_table, DRONE_KEYS, dr, numeric_from=3, text_cols={7, 8})
+            if dr:
+                parts.append(f"{len(dr)} drone{'' if len(dr) == 1 else 's'}")
         self.stats.setText(", ".join(parts) + (f"  {receiver_stats}" if receiver_stats else ""))
 
     @staticmethod

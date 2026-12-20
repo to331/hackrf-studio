@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import importlib
 import os
 import sys
 import threading
@@ -16,10 +17,15 @@ from .audio import AudioOutput
 from .catalog import find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
 from .decoders.hub import auto_decoders
+from .decoders.remoteid import DroneTracker
 from .decoders_view import DecodersView
+from .drones import AUTO, AUTO_CYCLE, PLANS, RATE as WIDE_RATE, RemoteIdReceiver, plan_center, plan_for_freq
+from .drones_view import DronesView
 from .dsp import MODES
 from .engine import RadioEngine
+from .fpv_view import FpvView
 from .presets_view import Preset, PresetsView
+from .rfmeter import ChannelPowerScan, PowerTrack
 from .scanner import Channel, Scanner
 from .scanner_view import ScannerView
 from .sources import (FileInfo, FileSource, HackRFSource, SimulatedSource, SourceError,
@@ -76,17 +82,46 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view = SpectrumView()
         self.view.tuneRequested.connect(self.on_click_tune)
         self.tracker = AdsbTracker()
+        self.drone_tracker = DroneTracker()
         hub = self.engine.decoders
-        self.aircraft = AircraftView(self.tracker, self.settings, ships=hub.ais, aprs=hub.aprs)
+        self.aircraft = AircraftView(self.tracker, self.settings, ships=hub.ais, aprs=hub.aprs,
+                                     drones=self.drone_tracker)
         self.aircraft.startRequested.connect(self.start_adsb)
         self.aircraft.stopRequested.connect(self.stop_adsb)
         self.aircraft.aisStartRequested.connect(self.start_ais)
         self.aircraft.aisStopRequested.connect(self.stop_ais)
+        self.aircraft.droneStartRequested.connect(lambda: self.start_drones(self.drones_view.plan_key()))
+        self.aircraft.droneStopRequested.connect(self.stop_drones)
         self.decoders = DecodersView(self.settings)
         self.decoders.enabledChanged.connect(self.engine.decoders.set_enabled)
+        self.fpv_view = FpvView(self.settings, lambda: self.dir_edit.text())
+        self.fpv_view.watchRequested.connect(self.start_video)
+        self.fpv_view.stopRequested.connect(self.stop_video)
+        self.fpv_view.scanRequested.connect(self.start_fpv_scan)
+        self.fpv_view.scanStopRequested.connect(self.stop_fpv_scan)
+        self.fpv_view.optionsChanged.connect(self.on_video_options)
+        self.drones_view = DronesView(self.drone_tracker, self.settings)
+        self.drones_view.startRequested.connect(self.start_drones)
+        self.drones_view.stopRequested.connect(self.stop_drones)
+        self.drones_view.planChanged.connect(self.on_drone_plan)
+        self.drones_view.showOnMapRequested.connect(self.on_show_drone)
+        self.finder = self.drones_view.finder
+        self.finder.deviceNeeded.connect(self.on_finder_needs_device)
+        self.finder.watchRequested.connect(self.start_video)
+        self.finder.trackRequested.connect(self.start_track)
+        self.finder.trackStopRequested.connect(self.stop_track)
+        self.finder.toneChanged.connect(lambda on: isinstance(self.engine.tool, PowerTrack)
+                                        and setattr(self.engine.tool, "tone", on))
+        self.finder.peakResetRequested.connect(lambda: isinstance(self.engine.tool, PowerTrack)
+                                               and self.engine.tool.reset_peak())
+        self._sim_cap = 4e6          # the simulator runs at up to 4 Msps, except in the 20 Msps drone modes
+        self._video_hz: float | None = None
+        self._scan_then_watch = False
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self.view, "Spectrum && waterfall")
-        self.tabs.addTab(self.aircraft, "🗺 Map (aircraft, ships, APRS)")
+        self.tabs.addTab(self.aircraft, "🗺 Map (aircraft, ships, APRS, drones)")
+        self.tabs.addTab(self.fpv_view, "📹 FPV video")
+        self.tabs.addTab(self.drones_view, "🛸 Drones")
         self.tabs.addTab(self.decoders, "📟 Decoders")
         self.setCentralWidget(self.tabs)
         self._ticks = 0
@@ -377,7 +412,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self, "About HackRF Studio",
             f"<b>HackRF Studio {__version__}</b><br>Receive-only spectrum, listening, recording, "
             f"decoding (RDS, APRS, AIS, ADS-B, SAME, tones, Morse), scanning and band-survey app "
-            f"for the HackRF One.<br><br>"
+            f"for the HackRF One, with a drone tracker (Remote ID over Bluetooth and Wi-Fi, signal finder) "
+            f"and an analog FPV video viewer.<br><br>"
             f"<a href='https://github.com/{updater.REPO}'>github.com/{updater.REPO}</a>")
 
     # ---- updates -------------------------------------------------------------
@@ -527,12 +563,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.stop_ais()
             if self.engine.scanner is not None:
                 self.stop_scan()
+            self._stop_drone_modes(leave=False)
             self.engine.stop()
+            self.engine.listening = self.speed_combo.currentData() == 1.0
             self.start_btn.setText("▶ Start")
             self.status("Stopped")
             return
         if self.survey.is_running():
             self.survey.stop()
+        if self.finder.is_running():
+            self.finder.stop()
         rate = self.rate_combo.currentData()
         listen = self.engine.listen_freq
         center = listen - self._tune_offset()
@@ -545,7 +585,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 src.set_gain("VGA", self.vga[1].value() * 2)
                 src.set_gain("AMP", 14 if self.amp.isChecked() else 0)
             else:
-                src = SimulatedSource(min(rate, 4e6), center)
+                src = SimulatedSource(min(rate, self._sim_cap), center)
                 if self.tracker.home:
                     src.adsb_home = self.tracker.home
         except SourceError as e:
@@ -583,6 +623,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.stop_ais()
         if self.engine.scanner is not None:
             self.stop_scan()
+        self._stop_drone_modes()
         src = self.engine.source
         self.engine.set_listen_freq(hz)
         if src is not None and src.can_tune:
@@ -616,6 +657,18 @@ class MainWindow(QtWidgets.QMainWindow):
         if p.mode == "AIS":
             self.start_ais()
             return
+        if p.mode == "FPV":
+            self.tabs.setCurrentWidget(self.fpv_view)
+            self.start_video(p.freq)
+            return
+        if p.mode == "RID":
+            plan = AUTO if "auto" in p.name.lower() else plan_for_freq(p.freq)
+            self.drones_view.select_plan(plan)
+            self.tabs.setCurrentWidget(self.drones_view)
+            self.drones_view.tabs.setCurrentIndex(0)
+            self.start_drones(plan)
+            return
+        self._stop_drone_modes()
         if self.engine.adsb is not None:
             self.stop_adsb()
         if self.engine.ais is not None:
@@ -666,6 +719,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # ---- ADS-B ---------------------------------------------------------------
     def start_adsb(self):
         self.tabs.setCurrentWidget(self.aircraft)
+        self._stop_drone_modes()
         src = self.engine.source
         if isinstance(src, FileSource):
             if not AdsbReceiver.supported(src.sample_rate, src.center_freq):
@@ -720,6 +774,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.stop_adsb()
         if self.engine.scanner is not None:
             self.stop_scan()
+        self._stop_drone_modes()
         src = self.engine.source
         if isinstance(src, FileSource):
             if not AisReceiver.supported(src.sample_rate, src.center_freq):
@@ -764,6 +819,290 @@ class MainWindow(QtWidgets.QMainWindow):
         self.engine.listening = self.speed_combo.currentData() == 1.0
         self.aircraft.set_ais_running(False)
 
+    # ---- 20 Msps drone modes: Remote ID, FPV video, channel scan, strength tracker ------------
+    def _ensure_wide(self, center: float):
+        """Make sure the radio runs at 20 Msps with a 20 MHz filter, tuned to `center` (live sources)."""
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            return src
+        self.rate_combo.blockSignals(True)
+        self.rate_combo.setCurrentIndex(self.rate_combo.findData(WIDE_RATE))
+        self.rate_combo.blockSignals(False)
+        if src is None:
+            self.engine.listen_freq = center + self._tune_offset()
+            self._sim_cap = WIDE_RATE
+            try:
+                self.start_btn.setChecked(True)
+            finally:
+                self._sim_cap = 4e6
+            src = self.engine.source
+            if src is None:
+                return None
+        if src.sample_rate != WIDE_RATE and src.can_set_rate:
+            self.engine.set_sample_rate(WIDE_RATE)
+            src.sample_rate = WIDE_RATE
+        if src.can_tune and src.center_freq != center:
+            self.engine.set_center_freq(center)
+            src.center_freq = center
+        self.engine.set_baseband_filter(WIDE_RATE)
+        self.engine.listening = False
+        self.audio.clear()
+        self.freq_box.blockSignals(True)
+        self.freq_box.setValue(center / 1e6)
+        self.freq_box.blockSignals(False)
+        self.engine.listen_freq = center
+        self._sync_view()
+        return src
+
+    def _leave_wide(self):
+        """Back to normal listening once no 20 Msps drone mode is running."""
+        e = self.engine
+        if e.drones is not None or e.video is not None or e.tool is not None:
+            return
+        e.listening = self.speed_combo.currentData() == 1.0
+        if e.source is None:
+            return
+        e.set_baseband_filter(None)
+        if isinstance(e.source, SimulatedSource) and e.source.sample_rate > 4e6:
+            e.set_sample_rate(4e6)          # the simulator is too slow for 20 Msps FM stations
+            e.source.sample_rate = 4e6
+            self.rate_combo.blockSignals(True)
+            self.rate_combo.setCurrentIndex(self.rate_combo.findData(4e6))
+            self.rate_combo.blockSignals(False)
+        self._sync_view()
+
+    def _stop_drone_modes(self, leave: bool = True, keep: str = ""):
+        if keep != "rid" and self.engine.drones is not None:
+            self.stop_drones(leave=False)
+        if keep != "video" and self.engine.video is not None:
+            self.stop_video(leave=False)
+        if keep != "tool" and self.engine.tool is not None:
+            self.stop_tool(leave=False)
+        if leave:
+            self._leave_wide()
+
+    def _stop_other_modes(self, keep: str):
+        if self.engine.adsb is not None:
+            self.stop_adsb()
+        if self.engine.ais is not None:
+            self.stop_ais()
+        if self.engine.scanner is not None:
+            self.stop_scan()
+        if self.survey.is_running():
+            self.survey.stop()
+        if self.finder.is_running():
+            self.finder.stop()
+        self._stop_drone_modes(leave=False, keep=keep)
+
+    # Remote ID
+    def start_drones(self, plan: str = AUTO):
+        self._stop_other_modes("rid")
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            rx = RemoteIdReceiver(self.drone_tracker, plan, tunable=False)
+        else:
+            first = plan if plan in PLANS else AUTO_CYCLE[0][0]
+            first = first if first in PLANS else "ble37"
+            src = self._ensure_wide(plan_center(first))
+            if src is None:
+                self.drones_view.set_running(False)
+                self.aircraft.set_rid_running(False)
+                return
+            if isinstance(src, HackRFSource):
+                self.lna[1].setValue(32 // 8)
+                self.vga[1].setValue(30 // 2)
+            rx = RemoteIdReceiver(self.drone_tracker, plan)
+        if len(rx.missing) == 2:
+            QtWidgets.QMessageBox.warning(self, "Remote ID", "The Bluetooth and Wi-Fi receivers aren't installed "
+                                          "in this copy of the app.")
+            self.drones_view.set_running(False)
+            self.aircraft.set_rid_running(False)
+            self._leave_wide()
+            return
+        self.engine.drones = rx
+        self.drones_view.set_running(True)
+        self.aircraft.set_rid_running(True)
+        what = PLANS[plan][0] if plan in PLANS else "Bluetooth and Wi-Fi in turn"
+        self.status(f"Remote ID receiver running ({what}). Drones near you show up on the map within seconds "
+                    "of being heard.", 10000)
+
+    def stop_drones(self, leave: bool = True):
+        self.engine.drones = None
+        self.drones_view.set_running(False)
+        self.aircraft.set_rid_running(False)
+        if leave:
+            self._leave_wide()
+
+    def on_drone_plan(self, plan: str):
+        rx = self.engine.drones
+        if rx is not None and rx.tunable:
+            rx.set_plan(plan)
+
+    def on_show_drone(self, drone_id: str):
+        self.tabs.setCurrentWidget(self.aircraft)
+        self.aircraft.refresh()
+        if drone_id:
+            self.aircraft.focus_drone(drone_id)
+
+    # FPV video
+    def _new_video_decoder(self, src, hz: float):
+        from . import fpv
+        o = self.fpv_view.current_options()
+        dec = fpv.VideoDecoder(src.sample_rate, standard=o["standard"], invert=o["invert"], max_fps=25.0,
+                               color=o["color"])
+        dec.offset_hz = hz - src.center_freq
+        if o["audio"] and hasattr(dec, "audio_subcarrier_hz"):
+            dec.audio_subcarrier_hz = o["audio"]
+        return dec
+
+    def _swap_video(self, dec):
+        e = self.engine
+
+        def swap():
+            old, e.video = e.video, dec
+            if old is not None:
+                try:
+                    old.close()
+                except Exception:
+                    pass
+        e.call(swap)
+
+    def start_video(self, hz: float):
+        try:
+            importlib.import_module(".fpv", __package__)
+        except ImportError as ex:
+            QtWidgets.QMessageBox.warning(self, "FPV video", f"The video decoder isn't installed ({ex}).")
+            return
+        self.tabs.setCurrentWidget(self.fpv_view)
+        self._stop_other_modes("video")
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            if abs(hz - src.center_freq) > src.sample_rate / 2 - 4e6 or src.sample_rate < 10e6:
+                QtWidgets.QMessageBox.warning(self, "FPV video", "This recording doesn't contain that channel "
+                                              "(video needs a 10-20 Msps recording centred on it).")
+                self.fpv_view.set_running(None)
+                return
+        else:
+            src = self._ensure_wide(hz)
+            if src is None:
+                self.fpv_view.set_running(None)
+                return
+        try:
+            dec = self._new_video_decoder(src, hz)
+        except Exception as ex:
+            QtWidgets.QMessageBox.warning(self, "FPV video", f"Couldn't start the video decoder:\n{ex}")
+            self.fpv_view.set_running(None)
+            self._leave_wide()
+            return
+        self._swap_video(dec)
+        self._video_hz = hz
+        from .dronefinder import fpv_channel
+        self.fpv_view.set_running(hz, fpv_channel(hz) or "")
+        self.status(f"FPV video on {hz / 1e6:.0f} MHz. Turn the gain up in the Controls panel if the picture "
+                    "is noisy, down if it tears.", 10000)
+
+    def stop_video(self, leave: bool = True):
+        self._swap_video(None)              # the radio thread closes the decoder
+        self._video_hz = None
+        self.fpv_view.set_running(None)
+        if leave:
+            self._leave_wide()
+
+    def on_video_options(self):
+        if self._video_hz is not None and self.engine.video is not None and self.engine.source is not None:
+            try:
+                self._swap_video(self._new_video_decoder(self.engine.source, self._video_hz))
+            except Exception as ex:
+                self.status(f"Video decoder: {ex}")
+
+    def start_fpv_scan(self, channels, then_watch: bool = False):
+        if not channels:
+            return
+        self._stop_other_modes("tool")
+        if self.engine.tool is not None:
+            self.stop_tool(leave=False)
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            QtWidgets.QMessageBox.information(self, "FPV video", "Close the recording to scan with the HackRF.")
+            return
+        src = self._ensure_wide(channels[0][1])
+        if src is None:
+            return
+        self._scan_then_watch = then_watch
+        self.engine.tool = ChannelPowerScan(channels, bw=8e6)
+        self.fpv_view.set_scanning(True)
+        self.status(f"Measuring {len(channels)} video channels…")
+
+    def stop_fpv_scan(self):
+        if isinstance(self.engine.tool, ChannelPowerScan):
+            self.stop_tool()
+
+    # signal finder: strength tracker
+    def start_track(self, hz: float, bw: float, tone: bool):
+        self._stop_other_modes("tool")
+        if self.engine.tool is not None:
+            self.stop_tool(leave=False)
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            QtWidgets.QMessageBox.information(self, "Signal finder", "Close the recording to track with the HackRF.")
+            self.finder.set_tracking(False)
+            return
+        t = PowerTrack(hz, bw, tone)
+        src = self._ensure_wide(t.center_for(WIDE_RATE))
+        if src is None:
+            self.finder.set_tracking(False)
+            return
+        self.engine.tool = t
+        self.finder.set_tracking(True)
+        self.status(f"Tracking {hz / 1e6:.3f} MHz: point a directional antenna around and watch the meter.", 10000)
+
+    def stop_track(self):
+        if isinstance(self.engine.tool, PowerTrack):
+            self.stop_tool()
+
+    def stop_tool(self, leave: bool = True):
+        tool, self.engine.tool = self.engine.tool, None
+        if isinstance(tool, ChannelPowerScan):
+            self.fpv_view.set_scanning(False)
+            self.fpv_view.show_scan(tool.results(), tool.progress(), True)
+        if isinstance(tool, PowerTrack):
+            self.finder.set_tracking(False)
+            self.audio.clear()
+        if leave:
+            self._leave_wide()
+
+    def _tick_drone_modes(self):
+        e = self.engine
+        if e.hook_error:
+            msg, e.hook_error = e.hook_error, None
+            self.status(msg, 15000)
+            if e.drones is None and self.drones_view.running:
+                self.stop_drones()
+            if e.video is None and self._video_hz is not None:
+                self.stop_video()
+        if e.video is not None:
+            if self.tabs.currentWidget() is self.fpv_view or self.fpv_view._rec is not None:
+                try:
+                    frame, stats = e.video.take_frame(), e.video.stats()
+                except Exception:
+                    frame, stats = None, None
+                self.fpv_view.update_video(frame, stats)
+        tool = e.tool
+        if isinstance(tool, ChannelPowerScan):
+            if self._ticks % 5 == 0 or tool.done:
+                self.fpv_view.show_scan(tool.results(), tool.progress(), tool.done)
+            if tool.done:
+                results = tool.results()
+                self.stop_tool(leave=False)
+                if self._scan_then_watch and results and results[0][3] >= 8:
+                    self.start_video(results[0][1])
+                else:
+                    self._leave_wide()
+        elif isinstance(tool, PowerTrack):
+            self.finder.show_track(tool.snapshot())
+        if e.drones is not None and self._ticks % 10 == 0:
+            self.drones_view.refresh(e.drones.status(), e.drones.take_events())
+
     # ---- scanner ---------------------------------------------------------------
     def start_scan(self, sc: Scanner):
         src = self.engine.source
@@ -775,6 +1114,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.stop_adsb()
         if self.engine.ais is not None:
             self.stop_ais()
+        self._stop_drone_modes()
         if src is None:
             self.start_btn.setChecked(True)
             if self.engine.source is None:
@@ -853,6 +1193,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def on_survey_needs_device(self):
         self.survey.simulate = self.src_combo.currentIndex() == 1
+        if self.finder.is_running():
+            self.finder.stop()
+        if self.engine.source is not None and not isinstance(self.engine.source, FileSource):
+            self.start_btn.setChecked(False)
+
+    def on_finder_needs_device(self):
+        self.finder.simulate = self.src_combo.currentIndex() == 1
+        if self.survey.is_running():
+            self.survey.stop()
         if self.engine.source is not None and not isinstance(self.engine.source, FileSource):
             self.start_btn.setChecked(False)
 
@@ -1060,7 +1409,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Radio stopped", msg)
             return
         self._ticks += 1
-        if self._ticks % 15 == 0 and (e.adsb is not None or e.ais is not None
+        self._tick_drone_modes()
+        if self._ticks % 15 == 0 and (e.adsb is not None or e.ais is not None or e.drones is not None
                                       or self.tabs.currentWidget() is self.aircraft):
             stats = ""
             if e.adsb is not None and e.adsb.demod is not None:
@@ -1070,6 +1420,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     stats = "| not tuned to 1090 MHz"
             if e.ais is not None:
                 stats += f" | {e.decoders.ais.total_msgs} AIS msgs"
+            if e.drones is not None:
+                stats += f" | {self.drone_tracker.total_msgs} Remote ID msgs"
             self.aircraft.refresh(stats)
         events = e.decoders.take_events()
         if events:
@@ -1111,6 +1463,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, ev):
         self.survey.stop()
+        self.finder.stop()
+        self.fpv_view.close_recording()
+        if self.engine.video is not None:
+            try:
+                self.engine.video.close()
+            except Exception:
+                pass
         self._save_settings()
         self._stop_recordings()
         self.engine.shutdown()

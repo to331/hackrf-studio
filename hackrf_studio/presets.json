@@ -3775,7 +3775,7 @@
    ]
   },
   {
-   "name": "Wi-Fi, Bluetooth and drones",
+   "name": "Wi-Fi and Bluetooth",
    "note": "",
    "items": [
     [
@@ -4119,75 +4119,63 @@
      {
       "rate": 20000000.0
      }
+    ]
+   ]
+  },
+  {
+   "name": "Drones and FPV",
+   "note": "Remote ID entries open the drone map; FPV entries open the video viewer (analog FPV video is unencrypted). Digital video links are only shown as signals. Drones tab > Signal finder sweeps all these bands.",
+   "items": [
+    [
+     2437.0,
+     "RID",
+     "Remote ID: auto (Bluetooth + Wi-Fi ch 6 + ch 149)",
+     "Drone serial, position, height, speed and pilot location onto the map"
     ],
     [
-     5658.0,
+     2402.0,
+     "RID",
+     "Remote ID: Bluetooth ch 37 (2402)",
+     "Most add-on Remote ID modules"
+    ],
+    [
+     2426.0,
+     "RID",
+     "Remote ID: Bluetooth ch 38 (2426)",
+     ""
+    ],
+    [
+     2480.0,
+     "RID",
+     "Remote ID: Bluetooth ch 39 (2480)",
+     ""
+    ],
+    [
+     2437.0,
+     "RID",
+     "Remote ID: Wi-Fi beacon ch 6 (2437)",
+     "DJI and most built-in Remote ID in the US"
+    ],
+    [
+     5745.0,
+     "RID",
+     "Remote ID: Wi-Fi beacon ch 149 (5745)",
+     ""
+    ],
+    [
+     915.0,
      "VIEW",
-     "FPV analog video Raceband R1",
-     "",
+     "RC control links 902-928 (ExpressLRS 900, TBS Crossfire)",
+     "Frequency-hopping bursts",
      {
       "rate": 20000000.0
      }
     ],
     [
-     5695.0,
+     2440.0,
      "VIEW",
-     "FPV analog video Raceband R2",
-     "",
-     {
-      "rate": 20000000.0
-     }
-    ],
-    [
-     5732.0,
-     "VIEW",
-     "FPV analog video Raceband R3",
-     "",
-     {
-      "rate": 20000000.0
-     }
-    ],
-    [
-     5769.0,
-     "VIEW",
-     "FPV analog video Raceband R4",
-     "",
-     {
-      "rate": 20000000.0
-     }
-    ],
-    [
-     5806.0,
-     "VIEW",
-     "FPV analog video Raceband R5",
-     "",
-     {
-      "rate": 20000000.0
-     }
-    ],
-    [
-     5843.0,
-     "VIEW",
-     "FPV analog video Raceband R6",
-     "",
-     {
-      "rate": 20000000.0
-     }
-    ],
-    [
-     5880.0,
-     "VIEW",
-     "FPV analog video Raceband R7",
-     "",
-     {
-      "rate": 20000000.0
-     }
-    ],
-    [
-     5917.0,
-     "VIEW",
-     "FPV analog video Raceband R8",
-     "",
+     "RC control links 2.4 GHz (ExpressLRS 2.4, FrSky, Spektrum)",
+     "Frequency-hopping bursts",
      {
       "rate": 20000000.0
      }
@@ -4195,11 +4183,614 @@
     [
      5787.5,
      "VIEW",
-     "Drone digital video (5725-5850)",
-     "",
+     "Digital FPV video 5.8 GHz (DJI O3/O4, Walksnail, HDZero)",
+     "Encrypted: spectrum only",
      {
       "rate": 20000000.0
      }
+    ],
+    [
+     5210.0,
+     "VIEW",
+     "DJI O4 / digital video 5.1 GHz (5170-5250)",
+     "Encrypted: spectrum only",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     5865.0,
+     "FPV",
+     "FPV A1 (5865 MHz)",
+     "5.8 GHz band A"
+    ],
+    [
+     5845.0,
+     "FPV",
+     "FPV A2 (5845 MHz)",
+     ""
+    ],
+    [
+     5825.0,
+     "FPV",
+     "FPV A3 (5825 MHz)",
+     ""
+    ],
+    [
+     5805.0,
+     "FPV",
+     "FPV A4 (5805 MHz)",
+     ""
+    ],
+    [
+     5785.0,
+     "FPV",
+     "FPV A5 (5785 MHz)",
+     ""
+    ],
+    [
+     5765.0,
+     "FPV",
+     "FPV A6 (5765 MHz)",
+     ""
+    ],
+    [
+     5745.0,
+     "FPV",
+     "FPV A7 (5745 MHz)",
+     ""
+    ],
+    [
+     5725.0,
+     "FPV",
+     "FPV A8 (5725 MHz)",
+     ""
+    ],
+    [
+     5733.0,
+     "FPV",
+     "FPV B1 (5733 MHz)",
+     "5.8 GHz band B"
+    ],
+    [
+     5752.0,
+     "FPV",
+     "FPV B2 (5752 MHz)",
+     ""
+    ],
+    [
+     5771.0,
+     "FPV",
+     "FPV B3 (5771 MHz)",
+     ""
+    ],
+    [
+     5790.0,
+     "FPV",
+     "FPV B4 (5790 MHz)",
+     ""
+    ],
+    [
+     5809.0,
+     "FPV",
+     "FPV B5 (5809 MHz)",
+     ""
+    ],
+    [
+     5828.0,
+     "FPV",
+     "FPV B6 (5828 MHz)",
+     ""
+    ],
+    [
+     5847.0,
+     "FPV",
+     "FPV B7 (5847 MHz)",
+     ""
+    ],
+    [
+     5866.0,
+     "FPV",
+     "FPV B8 (5866 MHz)",
+     ""
+    ],
+    [
+     5705.0,
+     "FPV",
+     "FPV E1 (5705 MHz)",
+     "5.8 GHz band E"
+    ],
+    [
+     5685.0,
+     "FPV",
+     "FPV E2 (5685 MHz)",
+     ""
+    ],
+    [
+     5665.0,
+     "FPV",
+     "FPV E3 (5665 MHz)",
+     ""
+    ],
+    [
+     5645.0,
+     "FPV",
+     "FPV E4 (5645 MHz)",
+     ""
+    ],
+    [
+     5885.0,
+     "FPV",
+     "FPV E5 (5885 MHz)",
+     ""
+    ],
+    [
+     5905.0,
+     "FPV",
+     "FPV E6 (5905 MHz)",
+     ""
+    ],
+    [
+     5925.0,
+     "FPV",
+     "FPV E7 (5925 MHz)",
+     ""
+    ],
+    [
+     5945.0,
+     "FPV",
+     "FPV E8 (5945 MHz)",
+     ""
+    ],
+    [
+     5740.0,
+     "FPV",
+     "FPV F1 (5740 MHz)",
+     "5.8 GHz band F (Fatshark/ImmersionRC)"
+    ],
+    [
+     5760.0,
+     "FPV",
+     "FPV F2 (5760 MHz)",
+     ""
+    ],
+    [
+     5780.0,
+     "FPV",
+     "FPV F3 (5780 MHz)",
+     ""
+    ],
+    [
+     5800.0,
+     "FPV",
+     "FPV F4 (5800 MHz)",
+     ""
+    ],
+    [
+     5820.0,
+     "FPV",
+     "FPV F5 (5820 MHz)",
+     ""
+    ],
+    [
+     5840.0,
+     "FPV",
+     "FPV F6 (5840 MHz)",
+     ""
+    ],
+    [
+     5860.0,
+     "FPV",
+     "FPV F7 (5860 MHz)",
+     ""
+    ],
+    [
+     5880.0,
+     "FPV",
+     "FPV F8 (5880 MHz)",
+     ""
+    ],
+    [
+     5658.0,
+     "FPV",
+     "FPV R1 (5658 MHz)",
+     "5.8 GHz Raceband"
+    ],
+    [
+     5695.0,
+     "FPV",
+     "FPV R2 (5695 MHz)",
+     ""
+    ],
+    [
+     5732.0,
+     "FPV",
+     "FPV R3 (5732 MHz)",
+     ""
+    ],
+    [
+     5769.0,
+     "FPV",
+     "FPV R4 (5769 MHz)",
+     ""
+    ],
+    [
+     5806.0,
+     "FPV",
+     "FPV R5 (5806 MHz)",
+     ""
+    ],
+    [
+     5843.0,
+     "FPV",
+     "FPV R6 (5843 MHz)",
+     ""
+    ],
+    [
+     5880.0,
+     "FPV",
+     "FPV R7 (5880 MHz)",
+     ""
+    ],
+    [
+     5917.0,
+     "FPV",
+     "FPV R8 (5917 MHz)",
+     ""
+    ],
+    [
+     5333.0,
+     "FPV",
+     "FPV L1 (5333 MHz)",
+     "5.8 GHz Lowband"
+    ],
+    [
+     5373.0,
+     "FPV",
+     "FPV L2 (5373 MHz)",
+     ""
+    ],
+    [
+     5413.0,
+     "FPV",
+     "FPV L3 (5413 MHz)",
+     ""
+    ],
+    [
+     5453.0,
+     "FPV",
+     "FPV L4 (5453 MHz)",
+     ""
+    ],
+    [
+     5493.0,
+     "FPV",
+     "FPV L5 (5493 MHz)",
+     ""
+    ],
+    [
+     5533.0,
+     "FPV",
+     "FPV L6 (5533 MHz)",
+     ""
+    ],
+    [
+     5573.0,
+     "FPV",
+     "FPV L7 (5573 MHz)",
+     ""
+    ],
+    [
+     5613.0,
+     "FPV",
+     "FPV L8 (5613 MHz)",
+     ""
+    ],
+    [
+     3320.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 1 (3320 MHz)",
+     "3.3 GHz band A"
+    ],
+    [
+     3345.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 2 (3345 MHz)",
+     ""
+    ],
+    [
+     3370.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 3 (3370 MHz)",
+     ""
+    ],
+    [
+     3395.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 4 (3395 MHz)",
+     ""
+    ],
+    [
+     3420.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 5 (3420 MHz)",
+     ""
+    ],
+    [
+     3445.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 6 (3445 MHz)",
+     ""
+    ],
+    [
+     3470.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 7 (3470 MHz)",
+     ""
+    ],
+    [
+     3495.0,
+     "FPV",
+     "FPV 3.3 GHz band A ch 8 (3495 MHz)",
+     ""
+    ],
+    [
+     3310.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 1 (3310 MHz)",
+     "3.3 GHz band B"
+    ],
+    [
+     3330.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 2 (3330 MHz)",
+     ""
+    ],
+    [
+     3355.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 3 (3355 MHz)",
+     ""
+    ],
+    [
+     3380.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 4 (3380 MHz)",
+     ""
+    ],
+    [
+     3405.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 5 (3405 MHz)",
+     ""
+    ],
+    [
+     3430.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 6 (3430 MHz)",
+     ""
+    ],
+    [
+     3455.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 7 (3455 MHz)",
+     ""
+    ],
+    [
+     3480.0,
+     "FPV",
+     "FPV 3.3 GHz band B ch 8 (3480 MHz)",
+     ""
+    ],
+    [
+     3330.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 1 (3330 MHz)",
+     "3.3 GHz 20 MHz steps"
+    ],
+    [
+     3350.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 2 (3350 MHz)",
+     ""
+    ],
+    [
+     3370.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 3 (3370 MHz)",
+     ""
+    ],
+    [
+     3390.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 4 (3390 MHz)",
+     ""
+    ],
+    [
+     3410.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 5 (3410 MHz)",
+     ""
+    ],
+    [
+     3430.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 6 (3430 MHz)",
+     ""
+    ],
+    [
+     3450.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 7 (3450 MHz)",
+     ""
+    ],
+    [
+     3470.0,
+     "FPV",
+     "FPV 3.3 GHz 20 MHz steps ch 8 (3470 MHz)",
+     ""
+    ],
+    [
+     2414.0,
+     "FPV",
+     "FPV 2.4 GHz 4-channel ch 1 (2414 MHz)",
+     "2.4 GHz 4-channel"
+    ],
+    [
+     2432.0,
+     "FPV",
+     "FPV 2.4 GHz 4-channel ch 2 (2432 MHz)",
+     ""
+    ],
+    [
+     2450.0,
+     "FPV",
+     "FPV 2.4 GHz 4-channel ch 3 (2450 MHz)",
+     ""
+    ],
+    [
+     2468.0,
+     "FPV",
+     "FPV 2.4 GHz 4-channel ch 4 (2468 MHz)",
+     ""
+    ],
+    [
+     2370.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 1 (2370 MHz)",
+     "2.4 GHz 8-channel"
+    ],
+    [
+     2390.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 2 (2390 MHz)",
+     ""
+    ],
+    [
+     2410.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 3 (2410 MHz)",
+     ""
+    ],
+    [
+     2430.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 4 (2430 MHz)",
+     ""
+    ],
+    [
+     2450.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 5 (2450 MHz)",
+     ""
+    ],
+    [
+     2470.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 6 (2470 MHz)",
+     ""
+    ],
+    [
+     2490.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 7 (2490 MHz)",
+     ""
+    ],
+    [
+     2510.0,
+     "FPV",
+     "FPV 2.4 GHz 8-channel ch 8 (2510 MHz)",
+     ""
+    ],
+    [
+     1010.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 1 (1010 MHz)",
+     "1.2-1.3 GHz"
+    ],
+    [
+     1040.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 2 (1040 MHz)",
+     ""
+    ],
+    [
+     1080.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 3 (1080 MHz)",
+     ""
+    ],
+    [
+     1100.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 4 (1100 MHz)",
+     ""
+    ],
+    [
+     1120.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 5 (1120 MHz)",
+     ""
+    ],
+    [
+     1140.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 6 (1140 MHz)",
+     ""
+    ],
+    [
+     1160.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 7 (1160 MHz)",
+     ""
+    ],
+    [
+     1200.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 8 (1200 MHz)",
+     ""
+    ],
+    [
+     1240.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 9 (1240 MHz)",
+     ""
+    ],
+    [
+     1258.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 10 (1258 MHz)",
+     ""
+    ],
+    [
+     1280.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 11 (1280 MHz)",
+     ""
+    ],
+    [
+     1320.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 12 (1320 MHz)",
+     ""
+    ],
+    [
+     1360.0,
+     "FPV",
+     "FPV 1.2-1.3 GHz ch 13 (1360 MHz)",
+     ""
+    ],
+    [
+     910.0,
+     "FPV",
+     "FPV 900 MHz ch 1 (910 MHz)",
+     "900 MHz"
+    ],
+    [
+     980.0,
+     "FPV",
+     "FPV 900 MHz ch 2 (980 MHz)",
+     ""
     ]
    ]
   },

@@ -33,6 +33,9 @@ class IQSource:
     def set_center_freq(self, hz: float) -> None: self.center_freq = float(hz)
     def set_sample_rate(self, sps: float) -> None: self.sample_rate = float(sps)
     def set_gain(self, name: str, value: float) -> None: ...
+    def set_bandwidth(self, hz: float | None) -> None: ...   # analog baseband filter (None = automatic)
+
+    overflows = 0   # times the device dropped samples (the engine tells decoders about the gap)
 
     # Playback-only helpers (no-ops elsewhere)
     position_fraction: float | None = None
@@ -72,6 +75,8 @@ class HackRFSource(IQSource):
         self.sample_rate = float(sample_rate)
         self.center_freq = float(center_freq)
         self.stream = None
+        self.overflows = 0
+        self.bb_override: float | None = None   # forced baseband filter (Hz), e.g. 20 MHz for Wi-Fi/FPV
         self._apply_rate()
         self.dev.setFrequency(SoapySDR.SOAPY_SDR_RX, 0, self.center_freq)
         self.gains = {"LNA": 16, "VGA": 20, "AMP": 0}
@@ -96,7 +101,7 @@ class HackRFSource(IQSource):
         self.dev.setSampleRate(S.SOAPY_SDR_RX, 0, self.sample_rate)
         # Let the driver pick the matching baseband filter (~0.75 * rate)
         bw = self.dev.listBandwidths(S.SOAPY_SDR_RX, 0)
-        target = 0.75 * self.sample_rate
+        target = self.bb_override or 0.75 * self.sample_rate
         if bw:
             best = min(bw, key=lambda b: (abs(b - target), -b))
             self.dev.setBandwidth(S.SOAPY_SDR_RX, 0, best)
@@ -142,7 +147,8 @@ class HackRFSource(IQSource):
                 out[got: got + sr.ret] = self._buf[: sr.ret]
                 got += sr.ret
             elif sr.ret == self._soapy.SOAPY_SDR_OVERFLOW:
-                continue  # dropped samples; keep going
+                self.overflows += 1  # dropped samples; keep going (decoders are told about the gap)
+                continue
             elif sr.ret == self._soapy.SOAPY_SDR_TIMEOUT:
                 if time.monotonic() > deadline:
                     raise SourceError("HackRF stopped sending samples (timeout).")
@@ -162,6 +168,10 @@ class HackRFSource(IQSource):
         self._apply_rate()
         if restart:
             self.start()
+
+    def set_bandwidth(self, hz: float | None) -> None:
+        self.bb_override = None if not hz else float(hz)
+        self._apply_rate()
 
     def set_gain(self, name: str, value: float) -> None:
         self.gains[name] = value
@@ -298,6 +308,10 @@ class SimulatedSource(IQSource):
        144.390 MHz APRS packets every 8 s
        161.975 / 162.025 MHz  AIS ship reports
        1090.0 MHz  ADS-B from a few made-up aircraft circling `adsb_home`
+       2402/2426/2480 MHz  a drone's Remote ID over Bluetooth, 2437 MHz the same over Wi-Fi
+                   beacons (it flies circles near `adsb_home`; the pilot stands still)
+       5800 and 1280 MHz  analog FPV video (test pattern)
+    The drone signals need the 20 Msps drone modes.
     """
 
     name = "Simulator"
@@ -332,7 +346,10 @@ class SimulatedSource(IQSource):
 
         t = self.t + np.arange(n) / fs
         nf = 10 ** (self.noise_db / 20) / math.sqrt(2)
-        x = (self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)) * nf
+        if fs > 4.5e6:
+            x = self._cheap_noise(n) * np.float32(nf)        # 20 Msps drone modes: keep the CPU cost low
+        else:
+            x = (self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)) * nf
         for i, (f_abs, mode) in enumerate(self.STATIONS):
             off = f_abs - self.center_freq
             if abs(off) > fs / 2 * 0.9:
@@ -365,8 +382,100 @@ class SimulatedSource(IQSource):
         if abs(self.center_freq - 1090e6) < fs / 2 and round(fs / 1e6) in (2, 4, 8):
             x = x + self._adsb_bursts(n, fs)
         x = self._extras(x, t, n, fs)
+        x = self._drones(x, t, n, fs)
         self.t += n / fs
         return x.astype(np.complex64)
+
+    _NOISE = None
+
+    def _cheap_noise(self, n: int) -> np.ndarray:
+        """Complex unit noise from a precomputed loop (random start), for high sample rates."""
+        if SimulatedSource._NOISE is None:
+            r = np.random.default_rng(7)
+            SimulatedSource._NOISE = (r.standard_normal(1 << 21) + 1j * r.standard_normal(1 << 21)).astype(np.complex64)
+        buf = SimulatedSource._NOISE
+        k = int(self.rng.integers(0, buf.size))
+        idx = (k + np.arange(n)) % buf.size if n > buf.size - k else slice(k, k + n)
+        return buf[idx].copy()
+
+    # ---- simulated drone: Remote ID (Bluetooth + Wi-Fi) and analog FPV video ------------
+    DRONE_SERIAL = "1581F5SIMDRONE00001X"
+    FPV_SIGNALS = [(5800e6, -35.0), (1280e6, -52.0)]     # Hz, dBFS
+    _VIDEO: dict = {}
+
+    def drone_state(self):
+        """(lat, lon, height m, speed m/s, track deg) of the simulated drone at the current time."""
+        lat0, lon0 = self.adsb_home
+        clat, clon = lat0 + 0.0027, lon0 + 0.0036          # circle ~400 m NE of the receiver
+        r, v = 150.0, 8.0
+        a = (self.t * v / r) % (2 * math.pi)
+        lat = clat + r * math.cos(a) / 111_320.0
+        lon = clon + r * math.sin(a) / (111_320.0 * max(math.cos(math.radians(clat)), 0.1))
+        track = (math.degrees(a) + 90.0) % 360
+        return lat, lon, 60.0 + 10 * math.sin(a * 2), v, track
+
+    def _rid_messages(self) -> list[bytes]:
+        from .decoders import remoteid as R
+        lat, lon, h, v, trk = self.drone_state()
+        lat0, lon0 = self.adsb_home
+        alt = 200.0 + h
+        return [R.encode_basic_id(self.DRONE_SERIAL, ua_type=2, id_type=1),
+                R.encode_location(lat, lon, alt, h, v, trk, tenths=int(self.t * 10) % 36000),
+                R.encode_system(lat0 + 0.0012, lon0 + 0.0021, 200.0),
+                R.encode_operator_id("FA3SIMOPERATOR01"),
+                R.encode_self_id("HackRF Studio simulator")]
+
+    def _drones(self, x, t, n, fs):
+        from .drones import BLE_ADV, WIFI_24
+        try:
+            from .decoders import ble
+        except ImportError:
+            ble = None
+        try:
+            from .decoders import wifi
+        except ImportError:
+            wifi = None
+        from .decoders import remoteid as R
+        if ble is not None:
+            for i, (ch, f) in enumerate(sorted(BLE_ADV.items())):
+                def make_adv(fs_, k, ch=ch):
+                    msgs = self._rid_messages()
+                    adv = R.ble_adv_data(msgs[k % len(msgs)], k)
+                    return ble.modulate_adv("C0:5A:11:D0:0E:01", adv, ch, fs_)
+                x = self._add_bursts(x, t, n, fs, f"ble{ch}", f, 0.1, 0.013 + 0.0011 * i, make_adv, -45, cache=False)
+        if wifi is not None and fs == 20e6:
+            def make_beacon(fs_, k):
+                m = self._rid_messages()
+                pack = R.encode_pack(m[:4])
+                frame = wifi.build_beacon("60:60:1f:5a:11:01", "SIM-DRONE-RID", R.wifi_vendor_ie(pack, k), seq=k & 0xFFF)
+                return wifi.modulate_ofdm(frame, 6, fs_) if k % 2 == 0 else wifi.modulate_dsss(frame, 1.0, fs_)
+            x = self._add_bursts(x, t, n, fs, "wifi_rid", WIFI_24, 0.2, 0.05, make_beacon, -42, cache=False)
+        for f_v, amp_db in self.FPV_SIGNALS:
+            off = f_v - self.center_freq
+            if abs(off) > fs / 2 or fs < 8e6:
+                continue
+            loop = self._video_loop(fs)
+            if loop is None:
+                continue
+            k = int(round(self.t * fs)) % loop.size
+            idx = (k + np.arange(n)) % loop.size if n > loop.size - k else slice(k, k + n)
+            seg = loop[idx] * np.float32(10 ** (amp_db / 20))
+            if abs(off) > 1.0:
+                seg = seg * np.exp(2j * np.pi * off * t).astype(np.complex64)
+            x = x + seg
+        return x
+
+    def _video_loop(self, fs: float):
+        """A few frames of FM-modulated test-pattern video at `fs` (made once)."""
+        key = round(fs)
+        if key not in SimulatedSource._VIDEO:
+            try:
+                from . import fpv
+                frames = [fpv.test_pattern(i / 29.97) for i in range(4)]
+                SimulatedSource._VIDEO[key] = np.asarray(fpv.fm_video_modulate(frames, fs, "NTSC"), np.complex64)
+            except Exception:
+                SimulatedSource._VIDEO[key] = None
+        return SimulatedSource._VIDEO[key]
 
     # ---- decoder test signals ----------------------------------------------------
     def _in_band(self, f_abs: float, fs: float) -> bool:

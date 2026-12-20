@@ -10,7 +10,9 @@ except on a PC that has never used a HackRF:
      "HackRF One", target driver "WinUSB", Install Driver.
 
 No HackRF? Choose "Simulator (no hardware)" as the device, or open a recording.
-The map (aircraft, ships, APRS) needs an internet connection for map tiles.
-The Band survey tab uses hackrf_sweep.exe, included in this folder.
+The map (aircraft, ships, APRS, drones) needs an internet connection for map tiles.
+The Band survey tab and the Drones > Signal finder use hackrf_sweep.exe, included in this folder.
+FPV video and the drone Remote ID receiver run the HackRF at 20 Msps: use a matching
+antenna (2.4 GHz for Remote ID, 5.8 GHz / 1.2 GHz ... for video).
 Settings and "My frequencies" are stored per Windows user.
 If the app fails to start, the error is in %APPDATA%\HackRF Studio\crash.log.

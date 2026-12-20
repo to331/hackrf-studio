@@ -4,11 +4,13 @@ A receive-only desktop app for the **HackRF One** on Windows (also runs on macOS
 
 - **Live spectrum + waterfall** up to 20 MHz wide, click anywhere to tune
 - **Listen**: wideband FM (broadcast), narrowband FM, AM, USB/LSB, CW, with squelch and volume
-- **Map**: aircraft from ADS-B (1090 MHz), ships from AIS (161.975/162.025 MHz) and APRS stations (144.390 MHz) on one live map, with trails and tables
+- **Map**: aircraft from ADS-B (1090 MHz), ships from AIS (161.975/162.025 MHz), APRS stations (144.390 MHz) and drones with their pilots (Remote ID) on one live map, with trails and tables
+- **FPV video**: watch analog FPV video (drones, FPV cameras) on 900 MHz, 1.2–1.3 GHz, 2.4 GHz, 3.3 GHz and 5.8 GHz: channel tables, *Watch strongest*, snapshots and recording to .avi
+- **Drones**: Remote ID receiver (Bluetooth and Wi-Fi: serial number, position, height, speed, pilot location) and a signal finder that sweeps the drone bands, guesses what each signal is (analog video, digital video link, RC control link, Wi-Fi) and tracks one signal's strength for direction finding
 - **Decoders**: RDS (FM station name and song), CTCSS/DCS tone codes, DTMF digits, APRS packets, SAME weather alerts, Morse code (5 to 40 WPM)
 - **Scanner**: scans any group of the frequency list or a custom range, stops on activity, logs every hit (hold, skip, lock out, CSV export)
 - **Band survey**: sweeps 1 MHz to 6 GHz with `hackrf_sweep` and lists the strongest signals with what they probably are
-- **540 built-in frequencies** in 17 groups (FM, airband, NOAA weather, marine, FRS/GMRS, MURS, CB, ham VHF/UHF and HF, satellites, public-safety interop, rail, IoT, TV, Wi-Fi, cellular…), searchable, with right-click actions, plus your own list (import/export Excel or CSV)
+- **640 built-in frequencies** in 18 groups (FM, airband, NOAA weather, marine, FRS/GMRS, MURS, CB, ham VHF/UHF and HF, satellites, public-safety interop, rail, IoT, TV, Wi-Fi, drones and FPV, cellular…), searchable, with right-click actions, plus your own list (import/export Excel or CSV)
 - **Record** raw IQ (SigMF, 8-bit or float) and demodulated audio (WAV)
 - **Play back** recordings (SigMF or `hackrf_transfer` `.cs8` files) with seek, loop and speed, then listen, re-tune or decode ADS-B from them
 - **Simulator** source so you can try everything without the radio plugged in
@@ -77,6 +79,12 @@ python -m hackrf_studio          # add --sim to start in the simulator
 
 **Band survey tab**: choose a range (or *Everything*), a resolution and gains, then **▶ Start survey**. The radio view stops while `hackrf_sweep` sweeps the range again and again (about a second for 1 MHz to 6 GHz). You get the latest sweep, an average and a max-hold line, a waterfall of sweeps, and a table of the strongest signals with their band and the closest entry in the frequency list. Double-click a signal (in the table or the plot) to stop and listen to it.
 
+**Drones tab → Remote ID**: press **🛸 Start Remote ID receiver** (also on the Map tab). Drones flying in the US must broadcast Remote ID: serial number, position, height, speed and the pilot's (or take-off) position. *Listen on: Auto* visits Bluetooth (one advertising channel at a time) and Wi-Fi channel 6 (2437 MHz) and 149 (5745 MHz) in turn; pick one to stay on it (DJI uses Wi-Fi beacons, most add-on modules Bluetooth). The app runs at 20 Msps with LNA 32 / VGA 30. Drones show on the map with a trail, their pilot as a yellow **P** and a dashed line between them; the table and the log list everything heard. Expect a few hundred metres of range with the stock antenna (a 2.4 GHz antenna helps a lot).
+
+**FPV video tab**: pick a band (or *All 5.8 GHz channels* etc.), then **▶ Watch strongest** (it measures every channel and shows the strongest), double-click a channel, or type any frequency and press *Watch*. Standard (NTSC/PAL) and polarity are found automatically; there's an option for the 6.5/6.0/5.5 MHz audio subcarrier. *📷 Snapshot* saves a PNG, *● Record video* an .avi (Motion-JPEG, plays in VLC) in the recordings folder. Use a 5.8 GHz (or 1.2 GHz…) antenna; the telescopic one is poor up there. Analog FPV video is an unencrypted broadcast; digital systems (DJI O3/O4, Walksnail, HDZero) are encrypted or proprietary and can't be watched.
+
+**Drones tab → Signal finder**: tick the bands, press **▶ Start finder** (`hackrf_sweep` runs, the radio view pauses). Each band gets a strength bar and a best guess; the table lists every signal with its width, whether it's on all the time or in bursts, and what it probably is: analog FPV video (→ *📹 Watch video*), a digital video link (shown as a signal only), an RC control link hopping around 915 MHz or 2.4 GHz (ExpressLRS, Crossfire, FrSky…), or Wi-Fi. *🎯 Track strength* holds the HackRF on one signal with a big meter (and an optional tone whose pitch rises with strength): turn a directional antenna, or walk, until it peaks. These are guesses from the spectrum, not decodes.
+
 **Frequency list**: the search box filters by name, MHz, mode or decoder. Double-click to listen (a range entry starts the scanner). Right-click for: listen, scan the range or the whole group, record audio or IQ there, add to *My frequencies*, rename/remove your own, copy the frequency or details, show the band around it in the survey, or look the signal up on the Signal Identification Wiki. *＋ Save current* stores what you're tuned to under *My frequencies* (kept in `%APPDATA%\HackRF Studio\my_frequencies.json`); *My list ▾* imports from or exports to Excel or CSV. Entries marked *View* are spectrum-only (Wi-Fi, cellular, TV).
 The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering in Excel.
 
@@ -94,6 +102,7 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 - HackRF covers 1 MHz–6 GHz but is weak below ~10 MHz; shortwave/HF needs a long-wire antenna.
 - Most police/fire systems are digital or trunked (P25, DMR); this app's analog modes can't decode those.
 - Pagers and cell phones are left out on purpose: US law forbids intercepting them.
+- Drones: Remote ID is a public broadcast meant to be received by anyone, and analog FPV video is unencrypted. Digital drone video and control links are encrypted or proprietary: the app only shows them as signals and never tries to decode them.
 - In the US, listening is generally legal, but don't share or act on private conversations you overhear.
 
 ## 5. Troubleshooting
@@ -108,6 +117,9 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 | No ships | AIS only reaches about 20 miles from the water. Use a vertical antenna about 46 cm long, up high. |
 | Band survey says hackrf_sweep wasn't found | It's in the Windows download. From source, it comes with the `hackrf` conda package (`conda install -c conda-forge hackrf`). |
 | Band survey stops right away | Another program has the HackRF open (close SDR#/SDR++), or re-plug it. |
+| No drones on the map | Remote ID range is short: get within a few hundred metres, use a 2.4 GHz antenna, try *Listen on* Wi-Fi channel 6 for DJI. Older drones without Remote ID (or with it switched off) can't be seen this way; the Signal finder still shows their radio links. |
+| FPV picture rolls, tears or stays "No signal" | Raise the LNA/VGA gain until the carrier is well above the noise (but no OVERLOAD); make sure it's an analog transmitter; try Standard = NTSC or PAL and Polarity = Inverted. |
+| Choppy FPV video | Video needs 20 Msps: close other programs; a faster PC gives more frames per second. |
 
 ## 6. Publishing an update
 1. Bump `__version__` in `hackrf_studio/__init__.py` (e.g. `0.2.1`), commit and push to `main`.
@@ -120,16 +132,24 @@ To build the .exe locally instead: run `tools\build_exe.bat` (after `setup_windo
 ```
 hackrf_studio/
   app.py            main window, controls, tuning logic
-  engine.py         radio thread: source → recorders, ADS-B/AIS, scanner, spectrum, demodulator → audio → decoders
-  sources.py        HackRF (SoapySDR), file playback, simulator (with RDS, CTCSS, Morse, APRS, AIS test signals)
+  engine.py         radio thread: source → recorders, ADS-B/AIS, scanner, Remote ID, FPV video, meters, spectrum,
+                    demodulator → audio → decoders
+  sources.py        HackRF (SoapySDR), file playback, simulator (with RDS, CTCSS, Morse, APRS, AIS, Remote ID and
+                    FPV video test signals)
   dsp.py            mixer, polyphase decimators, FM/AM/SSB/CW demodulators, spectrum
   adsb.py           Mode S demodulator, CRC + 1-bit error fix, CPR position decoding, tracker
-  decoders/         rds, aprs (AFSK + AX.25), ais (GMSK), same, tones (CTCSS/DCS/DTMF), morse; hub.py runs them
+  decoders/         rds, aprs (AFSK + AX.25), ais (GMSK), same, tones (CTCSS/DCS/DTMF), morse; hub.py runs them;
+                    remoteid (ASTM F3411 messages), ble (Bluetooth LE advertising), wifi (802.11 DSSS/OFDM beacons)
+  drones.py         Remote ID receiver: listen plans (Bluetooth / Wi-Fi channels), routing into the drone tracker
+  fpv.py            analog FPV video decoder (FM → NTSC/PAL picture) and the FPV channel tables; fpv_view.py is its tab
+  dronefinder.py    drone-band sweep and signal guesses; finder_view.py + drones_view.py are the Drones tab
+  rfmeter.py        channel power scan and the strength tracker (radio thread)
+  avi.py            tiny Motion-JPEG .avi writer for video recordings
   scanner.py        scanner logic (runs on the radio thread); scanner_view.py is its tab
   survey.py         hackrf_sweep runner, sweep accumulator, peak finder; survey_view.py is its tab
   catalog.py        the frequency list without GUI code (used by the app, scanner and Excel builder)
   views.py          spectrum + waterfall widget
-  aircraft_view.py  Leaflet map (aircraft, ships, APRS) + tables
+  aircraft_view.py  Leaflet map (aircraft, ships, APRS, drones) + tables
   decoders_view.py  Decoders tab
   presets_view.py   frequency list panel with right-click actions
   updater.py        GitHub Releases update check + self-install

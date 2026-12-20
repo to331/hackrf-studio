@@ -14,6 +14,7 @@ MODE_TEXT = {
     "WFM": "Wideband FM", "NFM": "Narrowband FM", "AM": "AM",
     "USB": "Upper sideband (SSB)", "LSB": "Lower sideband (SSB)", "CW": "Morse code (CW)",
     "ADSB": "ADS-B decoder (aircraft map)", "AIS": "AIS decoder (ship map)", "VIEW": "Spectrum view only",
+    "FPV": "Analog FPV video viewer", "RID": "Drone Remote ID receiver (map)",
 }
 
 # what the app decodes automatically in each listening mode
@@ -27,6 +28,8 @@ DECODER_TEXT = {
     "SAME": "SAME weather alerts",
     "ADSB": "ADS-B aircraft, to the map",
     "AIS": "AIS ships, to the map",
+    "FPV": "Analog FPV video picture",
+    "RID": "Drone Remote ID, to the map",
 }
 
 
@@ -52,7 +55,7 @@ class Preset:
     def decoders(self) -> list[str]:
         """Decoders the app runs for this entry."""
         out = []
-        if self.mode in ("ADSB", "AIS"):
+        if self.mode in ("ADSB", "AIS", "FPV", "RID"):
             out.append(self.mode)
         auto = AUTO_DECODER.get(self.mode)
         if auto:

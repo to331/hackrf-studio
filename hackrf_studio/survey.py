@@ -39,7 +39,8 @@ BANDS = [
     (2400.0, 2483.5, "Wi-Fi 2.4 GHz / Bluetooth / ISM"), (2496.0, 2690.0, "2.5 GHz cellular"),
     (2700.0, 3100.0, "Radar (airport / weather)"), (3300.0, 3550.0, "Radar / 5G"),
     (3550.0, 3700.0, "CBRS"), (3700.0, 3980.0, "C-band 5G"), (5150.0, 5895.0, "Wi-Fi 5 GHz"),
-    (5650.0, 5925.0, "FPV video (5.8 GHz)"),
+    (5650.0, 5925.0, "FPV video (5.8 GHz)"), (1010.0, 1360.0, "FPV video 1.2-1.3 GHz / GNSS"),
+    (3300.0, 3500.0, "FPV video 3.3 GHz / radar"),
 ]
 
 
@@ -201,8 +202,17 @@ class SimSweep:
         (98.7, 0.2, 35), (100.1, 0.2, 40), (101.9, 0.2, 30), (104.3, 0.2, 33), (106.7, 0.2, 28),
         (121.5, 0.02, 12), (155.5, 0.02, 18), (162.55, 0.02, 25), (462.6, 0.02, 15),
         (739.0, 10.0, 22), (869.0, 10.0, 25), (1090.0, 1.0, 14), (1575.42, 2.0, 6),
-        (1960.0, 15.0, 24), (2437.0, 20.0, 20), (2462.0, 20.0, 15), (5180.0, 20.0, 12),
+        (1960.0, 15.0, 24), (5180.0, 20.0, 12),
     ]
+    # drone-ish signals: MHz, width MHz, dB above floor, shape ("fm" peaky / "flat" OFDM), duty (0..1)
+    SHAPED = [
+        (5800.0, 12.0, 34, "fm", 1.0),        # analog FPV video, channel F4
+        (1280.0, 10.0, 22, "fm", 1.0),        # analog FPV video, 1.3 GHz
+        (5745.0, 20.0, 18, "flat", 1.0),      # digital video link (DJI-style), steady
+        (2437.0, 20.0, 22, "flat", 0.35),     # Wi-Fi channel 6, bursty
+        (2462.0, 20.0, 15, "flat", 0.25),     # Wi-Fi channel 11, bursty
+    ]
+    HOPPING = [(903.0, 927.0, 24), (2402.0, 2478.0, 20)]   # RC control links: narrow hops
 
     def __init__(self, f_lo_mhz: int, f_hi_mhz: int, bin_hz: int):
         self.f_lo, self.f_hi, self.bin = f_lo_mhz * 1e6, f_hi_mhz * 1e6, float(bin_hz)
@@ -220,6 +230,21 @@ class SimSweep:
             for c, w, a in self.SIGNALS:
                 db = np.maximum(db, -75 + a - 12 * ((f - c) / max(w / 2, self.bin / 2e6)) ** 2
                                 + self.rng.standard_normal(n))
+            for c, w, a, shape, duty in self.SHAPED:
+                if abs(c - (lo + hi) / 2e6) > w + 5 or (duty < 1 and self.rng.random() > duty):
+                    continue
+                if shape == "flat":
+                    edge = np.clip(np.abs(f - c) - w / 2 + 0.6, 0, None)
+                    lvl = -75 + a - 30 * edge + 0.7 * self.rng.standard_normal(n)
+                else:
+                    lvl = -75 + a - 12 * ((f - c) / (w / 2)) ** 2 + 4 * np.cos((f - c) * 2.3) \
+                        + self.rng.standard_normal(n)
+                db = np.maximum(db, lvl)
+            for h_lo, h_hi, a in self.HOPPING:
+                if h_lo < hi / 1e6 and h_hi > lo / 1e6:
+                    for _k in range(int(self.rng.integers(0, 3))):
+                        c = self.rng.uniform(max(h_lo, lo / 1e6), min(h_hi, hi / 1e6))
+                        db = np.maximum(db, -75 + a - 40 * ((f - c) / 0.25) ** 2)
             out.append(f"2026-01-01, 00:00:00.000000, {int(lo)}, {int(hi)}, {self.bin:.2f}, 20, "
                        + ", ".join(f"{v:.2f}" for v in db))
             self.pos = hi if hi < self.f_hi else self.f_lo

@@ -81,6 +81,16 @@ def _self_test(out_path: str) -> int:
         assert m["name"] == "SELF TEST", m
         return "RDS, APRS, AIS, SAME, tones, Morse"
 
+    def drones():
+        from hackrf_studio.decoders import ble, remoteid, wifi
+        from hackrf_studio import avi, drones as dr, fpv
+        msg = remoteid.encode_basic_id("SELFTEST0001")
+        got = remoteid.from_ble_adv_data(remoteid.ble_adv_data(msg))
+        assert got and got[0]["uas_id"] == "SELFTEST0001", got
+        dr.RemoteIdReceiver()
+        assert ble.ADV_CHANNELS and hasattr(wifi, "WifiReceiver") and fpv.BANDS and avi.MjpegAviWriter
+        return f"Remote ID, Bluetooth, Wi-Fi, FPV video ({sum(len(c) for c in fpv.BANDS.values())} channels)"
+
     def sweep():
         from hackrf_studio.survey import find_hackrf_sweep
         p = find_hackrf_sweep()
@@ -103,6 +113,7 @@ def _self_test(out_path: str) -> int:
     check("Qt WebEngine", lambda: __import__("PySide6.QtWebEngineWidgets").__version__)
     check("ADS-B decoder", adsb)
     check("decoders", decoders)
+    check("drones and FPV video", drones)
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)

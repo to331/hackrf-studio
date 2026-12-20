@@ -7,6 +7,8 @@ Item format: [MHz, mode, name, note, {options}]
   mode     WFM NFM AM USB LSB CW  - listen (WFM also decodes RDS, NFM decodes CTCSS/DCS/DTMF tones)
            ADSB                   - aircraft map (1090 MHz)
            AIS                    - ship map (161.975 + 162.025 MHz)
+           FPV                    - analog FPV video viewer (20 Msps)
+           RID                    - drone Remote ID receiver (Bluetooth / Wi-Fi), to the map
            VIEW                   - spectrum/waterfall only
   options  bw    channel filter width, Hz
            rate  sample rate to use, samples/s
@@ -406,15 +408,55 @@ cat("TV channels", [[f, "VIEW", f"TV RF channel {c}", "ATSC digital TV, 6 MHz wi
 # ---------------------------------------------------------------------------
 wifi5 = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
          149, 153, 157, 161, 165]
-cat("Wi-Fi, Bluetooth and drones", [
+cat("Wi-Fi and Bluetooth", [
     *[[2407.0 + 5 * n, "VIEW", f"Wi-Fi 2.4 GHz ch {n}", "", {"rate": W}] for n in range(1, 12)],
     *[[5000.0 + 5 * n, "VIEW", f"Wi-Fi 5 GHz ch {n}", "", {"rate": W}] for n in wifi5],
     [2441.0, "VIEW", "Bluetooth band (2402-2480)", "Hopping bursts", {"rate": W}],
     [2450.0, "VIEW", "Microwave ovens (2.45 GHz)", "Run one and watch the waterfall", {"rate": W}],
-    *[[f, "VIEW", f"FPV analog video Raceband R{i + 1}", "", {"rate": W}]
-      for i, f in enumerate((5658.0, 5695.0, 5732.0, 5769.0, 5806.0, 5843.0, 5880.0, 5917.0))],
-    [5787.5, "VIEW", "Drone digital video (5725-5850)", "", {"rate": W}],
 ])
+
+# ---------------------------------------------------------------------------
+# Analog FPV video channels (MHz). 5.8 GHz table: oscarliang.com/fpv-channels; 1.2-1.3 GHz:
+# oscarliang.com/1-2ghz-fpv-guide; 900 MHz and 2.4 GHz: flitetest.com Video TX/RX Frequency Chart;
+# 3.3 GHz: common 3.3G VTX channel plans (ElectrifyRC Finch bands A/B, 20 MHz-step 8-channel VTXs).
+FPV = [
+    ("5.8 GHz band A", "A", (5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725)),
+    ("5.8 GHz band B", "B", (5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866)),
+    ("5.8 GHz band E", "E", (5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945)),
+    ("5.8 GHz band F (Fatshark/ImmersionRC)", "F", (5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880)),
+    ("5.8 GHz Raceband", "R", (5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917)),
+    ("5.8 GHz Lowband", "L", (5333, 5373, 5413, 5453, 5493, 5533, 5573, 5613)),
+    ("3.3 GHz band A", "3.3A", (3320, 3345, 3370, 3395, 3420, 3445, 3470, 3495)),
+    ("3.3 GHz band B", "3.3B", (3310, 3330, 3355, 3380, 3405, 3430, 3455, 3480)),
+    ("3.3 GHz 20 MHz steps", "3.3", (3330, 3350, 3370, 3390, 3410, 3430, 3450, 3470)),
+    ("2.4 GHz 4-channel", "2.4", (2414, 2432, 2450, 2468)),
+    ("2.4 GHz 8-channel", "2.4", (2370, 2390, 2410, 2430, 2450, 2470, 2490, 2510)),
+    ("1.2-1.3 GHz", "1.2", (1010, 1040, 1080, 1100, 1120, 1140, 1160, 1200, 1240, 1258, 1280, 1320, 1360)),
+    ("900 MHz", "0.9", (910, 980)),
+]
+fpv_items = []
+for band, short, chans in FPV:
+    for i, f in enumerate(chans):
+        name = f"FPV {short}{i + 1} ({f} MHz)" if len(short) == 1 else f"FPV {band} ch {i + 1} ({f} MHz)"
+        fpv_items.append([float(f), "FPV", name, band if i == 0 else ""])
+cat("Drones and FPV", [
+    [2437.0, "RID", "Remote ID: auto (Bluetooth + Wi-Fi ch 6 + ch 149)",
+     "Drone serial, position, height, speed and pilot location onto the map"],
+    [2402.0, "RID", "Remote ID: Bluetooth ch 37 (2402)", "Most add-on Remote ID modules"],
+    [2426.0, "RID", "Remote ID: Bluetooth ch 38 (2426)", ""],
+    [2480.0, "RID", "Remote ID: Bluetooth ch 39 (2480)", ""],
+    [2437.0, "RID", "Remote ID: Wi-Fi beacon ch 6 (2437)", "DJI and most built-in Remote ID in the US"],
+    [5745.0, "RID", "Remote ID: Wi-Fi beacon ch 149 (5745)", ""],
+    [915.0, "VIEW", "RC control links 902-928 (ExpressLRS 900, TBS Crossfire)", "Frequency-hopping bursts",
+     {"rate": W}],
+    [2440.0, "VIEW", "RC control links 2.4 GHz (ExpressLRS 2.4, FrSky, Spektrum)", "Frequency-hopping bursts",
+     {"rate": W}],
+    [5787.5, "VIEW", "Digital FPV video 5.8 GHz (DJI O3/O4, Walksnail, HDZero)", "Encrypted: spectrum only",
+     {"rate": W}],
+    [5210.0, "VIEW", "DJI O4 / digital video 5.1 GHz (5170-5250)", "Encrypted: spectrum only", {"rate": W}],
+    *fpv_items,
+], "Remote ID entries open the drone map; FPV entries open the video viewer (analog FPV video is unencrypted). "
+   "Digital video links are only shown as signals. Drones tab > Signal finder sweeps all these bands.")
 
 # ---------------------------------------------------------------------------
 cat("Cellular, radar and other wide signals", [

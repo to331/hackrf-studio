@@ -37,11 +37,16 @@ class RadioEngine:
         self.adsb = None   # AdsbReceiver while the aircraft map is running
         self.ais = None    # AisReceiver while the ship map is running
         self.scanner = None  # Scanner while scanning (it retunes from the radio thread)
+        self.drones = None   # RemoteIdReceiver while the Remote ID receiver runs (drones.py)
+        self.video = None    # fpv.VideoDecoder while the FPV video viewer runs
+        self.tool = None     # another radio-thread helper with step(engine, src, iq): FPV channel
+                             # scan or the signal finder's strength meter (rfmeter.py)
         self.decoders = DecoderHub()
         self.iq_rec: IQRecorder | None = None
         self.wav_rec: WavRecorder | None = None
 
         self.error: str | None = None
+        self.hook_error: str | None = None   # a drone/video/tool helper failed (radio keeps going)
         self.overload = False
         self._spectra: collections.deque = collections.deque(maxlen=8)
         self._lock = threading.Lock()
@@ -103,6 +108,10 @@ class RadioEngine:
 
     def set_gain(self, name: str, value: float):
         self.call(lambda: self.source.set_gain(name, value))
+
+    def set_baseband_filter(self, hz: float | None):
+        """Force the HackRF's analog filter (e.g. 20 MHz for Wi-Fi and FPV video); None = automatic."""
+        self.call(lambda: self.source is not None and self.source.set_bandwidth(hz))
 
     def set_listen_freq(self, hz: float):
         def f():
@@ -187,11 +196,52 @@ class RadioEngine:
             self.demod.set_offset(self.listen_freq - self.source.center_freq)
             self.decoders.reset()
 
+    def _run_hooks(self, src, iq, fs, center, gap):
+        """Drone receiver, video decoder and tool. A failing one is switched off (and
+        reported in `hook_error`) instead of stopping the radio."""
+        drones = self.drones
+        if drones is not None:
+            try:
+                if gap and hasattr(drones, "gap"):
+                    drones.gap()
+                drones.process(iq, fs, center)
+                step = getattr(drones, "step", None)
+                if step is not None:
+                    step(self, src, iq)
+            except Exception as e:
+                traceback.print_exc()
+                self.drones = None
+                self.hook_error = f"Remote ID receiver stopped: {type(e).__name__}: {e}"
+        video = self.video
+        if video is not None:
+            try:
+                if gap or src.center_freq != center:
+                    video.gap()
+                video.process(iq)
+                if self.audio and getattr(video, "audio_subcarrier_hz", None):
+                    take = getattr(video, "take_audio", None)
+                    a = take() if take else None
+                    if a is not None and len(a):
+                        self.audio.write(np.asarray(a, np.float32))
+            except Exception as e:
+                traceback.print_exc()
+                self.video = None
+                self.hook_error = f"Video decoder stopped: {type(e).__name__}: {e}"
+        tool = self.tool
+        if tool is not None:
+            try:
+                tool.step(self, src, iq)
+            except Exception as e:
+                traceback.print_exc()
+                self.tool = None
+                self.hook_error = f"{type(tool).__name__} stopped: {type(e).__name__}: {e}"
+
     def _run(self):
         src = self.source
         try:
             src.start()
             last_psd = 0.0
+            last_ovf = getattr(src, "overflows", 0)
             while self._running:
                 while True:
                     try:
@@ -200,7 +250,11 @@ class RadioEngine:
                         break
                 fs = src.sample_rate
                 n = max(16384, int(fs * 0.02)) // 1024 * 1024   # ~20 ms per block
+                center = src.center_freq
                 iq = src.read(n)
+                ovf = getattr(src, "overflows", 0)
+                gap = ovf != last_ovf
+                last_ovf = ovf
 
                 if self.iq_rec is not None:
                     self.iq_rec.push(iq)
@@ -214,7 +268,8 @@ class RadioEngine:
                 scanner = self.scanner
                 if scanner is not None:
                     scanner.step(self, src, iq)
-
+                if self.drones is not None or self.video is not None or self.tool is not None:
+                    self._run_hooks(src, iq, fs, center, gap)
                 now = time.monotonic()
                 if now - last_psd >= 1.0 / self.fps:
                     last_psd = now
