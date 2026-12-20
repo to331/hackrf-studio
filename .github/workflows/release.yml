@@ -1,11 +1,12 @@
 # Builds the portable Windows app and attaches it to a GitHub Release.
-# Push a tag like v0.2.1 (matching hackrf_studio/__init__.py) to publish an update;
-# installed copies of HackRF Studio offer it under Help > Check for updates.
+# Publish a release with a tag like v0.2.1 (matching hackrf_studio/__init__.py) to ship
+# an update; installed copies of HackRF Studio offer it under Help > Check for updates.
+# Run it by hand (workflow_dispatch) to just get a test build as an artifact.
 name: Windows release
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -33,7 +34,7 @@ jobs:
         run: python tests/test_core.py
 
       - name: Check tag matches app version
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'release'
         run: |
           v=$(python -c "import hackrf_studio; print(hackrf_studio.__version__)")
           [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != app version $v"; exit 1; }
@@ -58,9 +59,9 @@ jobs:
           name: HackRF-Studio-Windows
           path: HackRF-Studio-Windows.zip
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Attach to the release
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name }}
           files: HackRF-Studio-Windows.zip
-          generate_release_notes: true

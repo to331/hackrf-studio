@@ -93,9 +93,9 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 | No planes | Antenna length/position matters most; put it high, near a window. Check that the spectrum at 1090 MHz shows short bursts. |
 
 ## 6. Publishing an update
-1. Bump `__version__` in `hackrf_studio/__init__.py` (e.g. `0.2.1`) and commit.
-2. Tag and push: `git tag v0.2.1 && git push origin main v0.2.1`.
-3. GitHub Actions (`.github/workflows/release.yml`) builds the Windows .exe, runs its self-check, and attaches `HackRF-Studio-Windows.zip` to the release. Installed copies offer it under **Help → Check for updates** (and check quietly once a day).
+1. Bump `__version__` in `hackrf_studio/__init__.py` (e.g. `0.2.1`), commit and push to `main`.
+2. On GitHub: **Releases → Draft a new release**, tag `v0.2.1` (create it on `main`), add notes, **Publish**.
+3. GitHub Actions (`.github/workflows/release.yml`) builds the Windows .exe, runs its self-check, and attaches `HackRF-Studio-Windows.zip` to that release (about 10 minutes). Installed copies offer it under **Help → Check for updates** (and check quietly once a day).
 
 To build the .exe locally instead: run `tools\build_exe.bat` (after `setup_windows.bat`).
 
