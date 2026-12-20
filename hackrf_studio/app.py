@@ -218,6 +218,15 @@ class MainWindow(QtWidgets.QMainWindow):
                             "too much signal can damage the HackRF input (max ~ -5 dBm).")
         self.amp.toggled.connect(lambda on: self.engine.set_gain("AMP", 14 if on else 0))
         f.addRow(self.amp)
+        self.auto_gain = QtWidgets.QCheckBox("Lower the gain automatically on overload")
+        self.auto_gain.setChecked(True)
+        self.auto_gain.setToolTip("When the input is clipping (OVERLOAD), switch the RF amp off,\n"
+                                  "then lower LNA, then VGA, one step at a time until it stops.\n"
+                                  "It never raises the gain: do that yourself for weak signals.")
+        f.addRow(self.auto_gain)
+        self._user_gains = None        # the user's gains while a mode (ADS-B, AIS, Remote ID) uses its own
+        self._ovl_since = None
+        self._gain_hold_until = 0.0
         v.addWidget(g)
 
         # ---- Demodulator ---------------------------------------------------
@@ -508,6 +517,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _build_status(self):
         sb = self.statusBar()
+        self.drop_lbl = QtWidgets.QLabel("")
+        self.drop_lbl.setStyleSheet("color: #ffb74d; font-weight: bold")
+        self.drop_lbl.setToolTip("The PC isn't reading the HackRF fast enough, so some samples are lost.\n"
+                                 "Lower the sample rate, close other programs, or plug the HackRF\n"
+                                 "straight into a USB port on the PC instead of a hub.")
+        sb.addPermanentWidget(self.drop_lbl)
+        self._drops = (None, 0, 0.0)       # (source, overflow count, time) of the last check
+        self._drop_hint_at = 0.0
         self.ovl_lbl = QtWidgets.QLabel("")
         self.ovl_lbl.setStyleSheet("color: #ff5252; font-weight: bold")
         sb.addPermanentWidget(self.ovl_lbl)
@@ -530,6 +547,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.on_mode(self.mode_combo.currentText())
         self.lna[1].setValue(int(s.value("lna", 16)) // 8)
         self.vga[1].setValue(int(s.value("vga", 20)) // 2)
+        self.auto_gain.setChecked(str(s.value("auto_gain", "true")).lower() == "true")
         self.vol[1].setValue(int(s.value("vol", 50)))
         self.freq_box.blockSignals(True)
         self.freq_box.setValue(float(s.value("freq", 100.1e6)) / 1e6)
@@ -544,8 +562,10 @@ class MainWindow(QtWidgets.QMainWindow):
         s.setValue("rate_idx", self.rate_combo.currentIndex())
         s.setValue("step_idx", self.step_combo.currentIndex())
         s.setValue("mode", self.mode_combo.currentText())
-        s.setValue("lna", self.lna[1].value() * 8)
-        s.setValue("vga", self.vga[1].value() * 2)
+        lna, vga, _amp = self._user_gains or self._gains()
+        s.setValue("lna", lna)
+        s.setValue("vga", vga)
+        s.setValue("auto_gain", self.auto_gain.isChecked())
         s.setValue("vol", self.vol[1].value())
         s.setValue("freq", self.engine.listen_freq)
 
@@ -746,9 +766,7 @@ class MainWindow(QtWidgets.QMainWindow):
             src.center_freq = ADSB_FREQ
             if isinstance(src, HackRFSource):
                 # ADS-B is weak and bursty: more gain than for broadcast FM
-                self.lna[1].setValue(32 // 8)
-                self.vga[1].setValue(40 // 2)
-                self.amp.setChecked(True)
+                self._mode_gains(32, 40, True)
             if isinstance(src, SimulatedSource):
                 src.adsb_home = self.tracker.home or src.adsb_home
         self.engine.listen_freq = ADSB_FREQ
@@ -764,6 +782,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def stop_adsb(self):
         self.engine.adsb = None
+        self._restore_user_gains()
         self.engine.listening = self.speed_combo.currentData() == 1.0
         self.aircraft.set_running(False)
 
@@ -800,8 +819,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.set_center_freq(AIS_CENTER)
             src.center_freq = AIS_CENTER
             if isinstance(src, HackRFSource):
-                self.lna[1].setValue(32 // 8)
-                self.vga[1].setValue(30 // 2)
+                self._mode_gains(32, 30, False)
         self.engine.listen_freq = 162.0e6
         self.freq_box.blockSignals(True)
         self.freq_box.setValue(162.0)
@@ -816,6 +834,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def stop_ais(self):
         self.engine.ais = None
+        self._restore_user_gains()
         self.engine.listening = self.speed_combo.currentData() == 1.0
         self.aircraft.set_ais_running(False)
 
@@ -909,8 +928,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.aircraft.set_rid_running(False)
                 return
             if isinstance(src, HackRFSource):
-                self.lna[1].setValue(32 // 8)
-                self.vga[1].setValue(30 // 2)
+                self._mode_gains(32, 30, False)
             rx = RemoteIdReceiver(self.drone_tracker, plan)
         if len(rx.missing) == 2:
             QtWidgets.QMessageBox.warning(self, "Remote ID", "The Bluetooth and Wi-Fi receivers aren't installed "
@@ -928,6 +946,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def stop_drones(self, leave: bool = True):
         self.engine.drones = None
+        self._restore_user_gains()
         self.drones_view.set_running(False)
         self.aircraft.set_rid_running(False)
         if leave:
@@ -1393,9 +1412,97 @@ class MainWindow(QtWidgets.QMainWindow):
             self.audio.clear()
 
     # ================================================================ refresh
+    # ---- gain helpers ---------------------------------------------------------------
+    def _gains(self) -> tuple[int, int, bool]:
+        return self.lna[1].value() * 8, self.vga[1].value() * 2, self.amp.isChecked()
+
+    def _set_gains(self, lna: int, vga: int, amp: bool):
+        self.lna[1].setValue(int(lna) // 8)
+        self.vga[1].setValue(int(vga) // 2)
+        self.amp.setChecked(bool(amp))
+
+    def _mode_gains(self, lna: int, vga: int, amp: bool):
+        """A mode (ADS-B, AIS, Remote ID) sets its own gains; the user's come back when it stops."""
+        if self._user_gains is None:
+            self._user_gains = self._gains()
+        self._set_gains(lna, vga, amp)
+
+    def _restore_user_gains(self):
+        if self._user_gains is not None:
+            g, self._user_gains = self._user_gains, None
+            if isinstance(self.engine.source, HackRFSource):
+                self._set_gains(*g)
+
+    def _check_drops(self):
+        """Show when the HackRF driver drops samples (it used to print a wall of "O"s)."""
+        src = self.engine.source
+        if not isinstance(src, HackRFSource):
+            self.drop_lbl.setText("")
+            self._drops = (None, 0, 0.0)
+            return
+        now = time.monotonic()
+        last_src, last_n, last_t = self._drops
+        if last_src is not src:
+            self._drops = (src, src.overflows, now)
+            return
+        if now - last_t < 1.0:
+            return
+        n = src.overflows
+        per_s = (n - last_n) / (now - last_t)
+        self._drops = (src, n, now)
+        if per_s >= 1.0:
+            self.drop_lbl.setText(f"DROPPING SAMPLES ({per_s:.0f}/s)")
+            if now - self._drop_hint_at > 60:
+                self._drop_hint_at = now
+                self.status(f"The PC isn't keeping up with {src.sample_rate / 1e6:g} Msps, so samples are being "
+                            "dropped. Try a lower sample rate (if this mode allows it), close other programs, or "
+                            "plug the HackRF straight into a USB port on the PC.", 15000)
+        else:
+            self.drop_lbl.setText("")
+
+    def _auto_gain_active(self) -> bool:
+        return self.auto_gain.isChecked() and isinstance(self.engine.source, HackRFSource)
+
+    def _auto_gain(self):
+        """Step the gain down while the input clips (never up)."""
+        e = self.engine
+        if not e.overload or not self._auto_gain_active():
+            self._ovl_since = None
+            return
+        now = time.monotonic()
+        if self._ovl_since is None:
+            self._ovl_since = now
+            return
+        if now - self._ovl_since < 0.4 or now < self._gain_hold_until:
+            return
+        lna, vga, amp = self._gains()
+        if amp:
+            self.amp.setChecked(False)
+            what = "switched the RF amp off"
+        elif lna > 0:
+            self.lna[1].setValue(self.lna[1].value() - 1)
+            what = f"lowered LNA to {self.lna[1].value() * 8} dB"
+        elif vga > 0:
+            self.vga[1].setValue(max(0, self.vga[1].value() - 3))
+            what = f"lowered VGA to {self.vga[1].value() * 2} dB"
+        else:
+            self._gain_hold_until = now + 15.0
+            self.status("Still overloaded at the lowest gain: a transmitter is very close. Move the antenna "
+                        "away from it or use an attenuator.", 15000)
+            return
+        self._ovl_since = None
+        self._gain_hold_until = now + 0.8
+        self.status(f"Too much signal: {what}. (Untick \"Lower the gain automatically\" under RF gain to "
+                    "stop this.)", 8000)
+
     def _sync_view(self):
         src = self.engine.source
         if src is not None:
+            i = self.rate_combo.findData(src.sample_rate)
+            if i >= 0 and i != self.rate_combo.currentIndex():   # e.g. Remote ID switched the rate
+                self.rate_combo.blockSignals(True)
+                self.rate_combo.setCurrentIndex(i)
+                self.rate_combo.blockSignals(False)
             self.view.set_band(src.center_freq, src.sample_rate)
             self.center_lbl.setText(fmt_hz(src.center_freq))
         self.view.set_channel(self.engine.listen_freq, self._bandwidth(), self.mode_combo.currentText())
@@ -1445,7 +1552,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._sync_view()
             self.view.push(spectra)
         self.meter.setValue(int(max(-120, min(0, e.signal_level_db))))
-        self.ovl_lbl.setText("OVERLOAD: lower gain" if e.overload else "")
+        self._auto_gain()
+        self._check_drops()
+        if e.overload:
+            self.ovl_lbl.setText("OVERLOAD: lowering gain…" if self._auto_gain_active() else "OVERLOAD: lower gain")
+        else:
+            self.ovl_lbl.setText("")
         parts = []
         if e.iq_rec is not None:
             r = e.iq_rec

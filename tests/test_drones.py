@@ -100,6 +100,70 @@ def test_listen_plans_retune():
         assert drones.plan_center(k) in src.tunes
 
 
+class FakeHackRF(FakeSrc):
+    can_set_rate = True
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.rates, self.bws = [], []
+
+    def set_sample_rate(self, sps):
+        self.sample_rate = sps
+        self.rates.append(sps)
+
+    def set_bandwidth(self, hz):
+        self.bws.append(hz)
+
+
+class FakeEngine2(FakeEngine):
+    def __init__(self):
+        self.new_demods = 0
+
+    def _new_demod(self):
+        self.new_demods += 1
+
+
+def test_bluetooth_plans_use_lower_rate():
+    rx = drones.RemoteIdReceiver(plan="ble38")
+    src, eng = FakeHackRF(), FakeEngine2()
+    iq = np.zeros(1024, np.complex64)
+    rx.step(eng, src, iq)
+    assert src.sample_rate == drones.BLE_RATE and src.bws[-1] is None and eng.new_demods == 1
+    assert src.center_freq == 2426e6 + drones.BLE_OFFSET
+    # the channel must be decodable at that rate and offset
+    from hackrf_studio.decoders import ble
+    assert 38 in ble.channels_in_band(src.sample_rate, src.center_freq)
+    rx.set_plan("wifi24")
+    rx._settle = 0
+    rx.step(eng, src, iq)
+    assert src.sample_rate == drones.RATE and src.bws[-1] == drones.RATE and src.center_freq == 2437e6
+
+
+def test_engine_overload_check():
+    from hackrf_studio.engine import RadioEngine
+    e = RadioEngine(None)
+    src = FakeSrc(fs=2e6, center=100e6)
+    rng = np.random.default_rng(3)
+    quiet = ((rng.standard_normal(40960) + 1j * rng.standard_normal(40960)) * 0.05).astype(np.complex64)
+    e._check_overload(src, quiet, 0.0)            # first block after a start: ignored
+    e._check_overload(src, quiet, 1.0)
+    assert not e.overload
+    one = quiet.copy()
+    one[100] = 1.0                                 # one full-scale sample (DC/transient): not an overload
+    e._check_overload(src, one, 1.1)
+    assert not e.overload
+    clip = np.clip((quiet * 40).view(np.float32), -1, 1).view(np.complex64)   # really clipping
+    e._check_overload(src, clip, 1.2)
+    assert e.overload and e.clip_fraction > 0.01
+    e._check_overload(src, quiet, 1.3)             # held for a moment so the warning doesn't flicker
+    assert e.overload
+    e._check_overload(src, quiet, 2.0)
+    assert not e.overload
+    src.center_freq = 101e6                        # a retune: transients ignored for a moment
+    e._check_overload(src, clip, 2.1)
+    assert not e.overload
+
+
 def test_finder_guesses():
     keys = [k for k, *_ in dronefinder.FINDER_BANDS]
     args = dronefinder.finder_args(keys, 250_000, 32, 20, False)

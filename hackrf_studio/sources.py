@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 import time
 from dataclasses import dataclass
 
@@ -45,8 +46,42 @@ class IQSource:
 # --------------------------------------------------------------------------
 # HackRF One through SoapySDR
 # --------------------------------------------------------------------------
+_SOAPY_LOG = {"installed": False, "overflow_marks": 0, "last": ""}
+
+
+def _install_soapy_log(S) -> None:
+    """Route SoapySDR's log through us instead of printing to a console.
+
+    The HackRF driver prints an "O" for every overflow (samples dropped because the
+    app didn't read fast enough); the engine counts those itself and the app shows a
+    hint, so they are not printed. Other messages go to stderr when there is one.
+    """
+    if _SOAPY_LOG["installed"]:
+        return
+    ssi = getattr(S, "SOAPY_SDR_SSI", 9)
+
+    def handler(level, message):
+        try:
+            if level == ssi:
+                _SOAPY_LOG["overflow_marks"] += message.count("O")
+                return
+            _SOAPY_LOG["last"] = str(message)
+            if level <= getattr(S, "SOAPY_SDR_WARNING", 4) and sys.stderr is not None:
+                print(f"[SoapySDR] {message}", file=sys.stderr)
+        except Exception:
+            pass
+    try:
+        S.registerLogHandler(handler)
+        _SOAPY_LOG["installed"] = True
+    except Exception:
+        pass   # older bindings: keep SoapySDR's default console log
+
+
 class HackRFSource(IQSource):
     name = "HackRF One"
+    # Driver-side buffering: 64 x 256 KB = 16 MB, about 0.4 s at 20 Msps (driver default:
+    # 15 buffers, under 0.1 s), so a short hiccup on the PC doesn't drop samples.
+    STREAM_BUFFERS = 64
 
     # HackRF gain stages as exposed by SoapyHackRF
     GAIN_RANGES = {"LNA": (0, 40, 8), "VGA": (0, 62, 2), "AMP": (0, 14, 14)}
@@ -60,6 +95,7 @@ class HackRFSource(IQSource):
                 "environment from environment.yml (see README)."
             ) from e
         self._soapy = SoapySDR
+        _install_soapy_log(SoapySDR)
         args = {"driver": "hackrf"}
         if serial:
             args["serial"] = serial
@@ -108,7 +144,11 @@ class HackRFSource(IQSource):
 
     def start(self):
         S = self._soapy
-        self.stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32)
+        try:
+            self.stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32, [0],
+                                               {"buffers": str(self.STREAM_BUFFERS)})
+        except Exception:
+            self.stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32)
         self.dev.activateStream(self.stream)
 
     def stop(self):

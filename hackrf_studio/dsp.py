@@ -77,12 +77,19 @@ class FirDecimator:
         else:
             k = (m - 1 - self.n0) // d + 1
         if k > 0:
-            y = np.zeros(k, dtype=np.complex64)
+            # real and imaginary parts filtered separately with float32 taps: numpy's
+            # complex convolve is ~3x slower than two real ones
+            yr = np.zeros(k, dtype=np.float32)
+            yi = np.zeros(k, dtype=np.float32)
             span = (k + q - 1) * d
+            re, im = xx.real, xx.imag
             for r, h_r in enumerate(self.branches):
                 a = self.n0 - r - (q - 1) * d
-                xr = xx[a: a + span: d]
-                y += np.convolve(xr, h_r, mode="valid")[:k]
+                yr += np.convolve(re[a: a + span: d], h_r, mode="valid")[:k]
+                yi += np.convolve(im[a: a + span: d], h_r, mode="valid")[:k]
+            y = np.empty(k, dtype=np.complex64)
+            y.real = yr
+            y.imag = yi
         else:
             y = np.zeros(0, dtype=np.complex64)
         keep = self.Lp - 1

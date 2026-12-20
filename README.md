@@ -61,7 +61,7 @@ python -m hackrf_studio          # add --sim to start in the simulator
 **Listen to FM radio**
 1. Extend the telescopic antenna (about 75 cm for FM).
 2. Device = *HackRF One*, Sample rate = *10 Msps*, press **▶ Start** (or Space).
-3. In the **Frequencies** panel on the right, open *Broadcast FM radio*, double-click an entry, then click any station hump in the waterfall. Use LNA/VGA gain until stations stand well above the floor without the red **OVERLOAD** warning.
+3. In the **Frequencies** panel on the right, open *Broadcast FM radio*, double-click an entry, then click any station hump in the waterfall. Use LNA/VGA gain until stations stand well above the floor without the red **OVERLOAD** warning (the app lowers the gain by itself when it overloads).
 
 **Aircraft map (ADS-B)**
 1. Collapse the antenna to about **7 cm** (a quarter wave at 1090 MHz). A 1090 MHz antenna by a window works much better.
@@ -79,7 +79,7 @@ python -m hackrf_studio          # add --sim to start in the simulator
 
 **Band survey tab**: choose a range (or *Everything*), a resolution and gains, then **▶ Start survey**. The radio view stops while `hackrf_sweep` sweeps the range again and again (about a second for 1 MHz to 6 GHz). You get the latest sweep, an average and a max-hold line, a waterfall of sweeps, and a table of the strongest signals with their band and the closest entry in the frequency list. Double-click a signal (in the table or the plot) to stop and listen to it.
 
-**Drones tab → Remote ID**: press **🛸 Start Remote ID receiver** (also on the Map tab). Drones flying in the US must broadcast Remote ID: serial number, position, height, speed and the pilot's (or take-off) position. *Listen on: Auto* visits Bluetooth (one advertising channel at a time) and Wi-Fi channel 6 (2437 MHz) and 149 (5745 MHz) in turn; pick one to stay on it (DJI uses Wi-Fi beacons, most add-on modules Bluetooth). The app runs at 20 Msps with LNA 32 / VGA 30. Drones show on the map with a trail, their pilot as a yellow **P** and a dashed line between them; the table and the log list everything heard. Expect a few hundred metres of range with the stock antenna (a 2.4 GHz antenna helps a lot).
+**Drones tab → Remote ID**: press **🛸 Start Remote ID receiver** (also on the Map tab). Drones flying in the US must broadcast Remote ID: serial number, position, height, speed and the pilot's (or take-off) position. *Listen on: Auto* visits Bluetooth (one advertising channel at a time) and Wi-Fi channel 6 (2437 MHz) and 149 (5745 MHz) in turn; pick one to stay on it (DJI uses Wi-Fi beacons, most add-on modules Bluetooth). The app runs at 8 Msps on Bluetooth and 20 Msps on Wi-Fi, with LNA 32 / VGA 30 (lowered automatically if that overloads). Drones show on the map with a trail, their pilot as a yellow **P** and a dashed line between them; the table and the log list everything heard. Expect a few hundred metres of range with the stock antenna (a 2.4 GHz antenna helps a lot).
 
 **FPV video tab**: pick a band (or *All 5.8 GHz channels* etc.), then **▶ Watch strongest** (it measures every channel and shows the strongest), double-click a channel, or type any frequency and press *Watch*. Standard (NTSC/PAL) and polarity are found automatically; there's an option for the 6.5/6.0/5.5 MHz audio subcarrier. *📷 Snapshot* saves a PNG, *● Record video* an .avi (Motion-JPEG, plays in VLC) in the recordings folder. Use a 5.8 GHz (or 1.2 GHz…) antenna; the telescopic one is poor up there. Analog FPV video is an unencrypted broadcast; digital systems (DJI O3/O4, Walksnail, HDZero) are encrypted or proprietary and can't be watched.
 
@@ -120,6 +120,8 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 | No drones on the map | Remote ID range is short: get within a few hundred metres, use a 2.4 GHz antenna, try *Listen on* Wi-Fi channel 6 for DJI. Older drones without Remote ID (or with it switched off) can't be seen this way; the Signal finder still shows their radio links. |
 | FPV picture rolls, tears or stays "No signal" | Raise the LNA/VGA gain until the carrier is well above the noise (but no OVERLOAD); make sure it's an analog transmitter; try Standard = NTSC or PAL and Polarity = Inverted. |
 | Choppy FPV video | Video needs 20 Msps: close other programs; a faster PC gives more frames per second. |
+| Red **OVERLOAD** | Too much signal for the HackRF's input. With *Lower the gain automatically on overload* ticked (RF gain panel) the app switches the RF amp off, then lowers LNA, then VGA until it stops; it never raises the gain, so turn it back up for weak signals. Modes that set their own gain (ADS-B, AIS, Remote ID) put yours back when they stop. |
+| Orange **DROPPING SAMPLES** | The PC isn't reading the HackRF fast enough. Lower the sample rate, close other programs, and plug the HackRF straight into a USB port on the PC (not a hub or front-panel port). Remote ID uses 8 Msps on Bluetooth and 20 Msps on Wi-Fi. |
 
 ## 6. Publishing an update
 1. Bump `__version__` in `hackrf_studio/__init__.py` (e.g. `0.2.1`), commit and push to `main`.

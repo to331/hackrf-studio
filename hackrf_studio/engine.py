@@ -48,6 +48,10 @@ class RadioEngine:
         self.error: str | None = None
         self.hook_error: str | None = None   # a drone/video/tool helper failed (radio keeps going)
         self.overload = False
+        self.clip_fraction = 0.0
+        self._ovl_cfg = None
+        self._ovl_quiet_until = 0.0
+        self._ovl_last = -1e9
         self._spectra: collections.deque = collections.deque(maxlen=8)
         self._lock = threading.Lock()
         self._cmds: queue.Queue = queue.Queue()
@@ -236,8 +240,34 @@ class RadioEngine:
                 self.tool = None
                 self.hook_error = f"{type(tool).__name__} stopped: {type(e).__name__}: {e}"
 
+    # Overload = the 8-bit converter clips. A single full-scale sample is normal (DC
+    # offset, start-up and retune transients), so it takes a small fraction of clipped
+    # samples, outside the first 0.3 s after a start, retune, rate or gain change.
+    CLIP_LEVEL = 0.97
+    CLIP_FRACTION = 2e-4
+    OVERLOAD_HOLD_S = 0.5
+
+    def _check_overload(self, src, iq, now: float) -> None:
+        cfg = (src.center_freq, src.sample_rate, tuple(sorted(getattr(src, "gains", {}).items())))
+        if cfg != self._ovl_cfg:
+            self._ovl_cfg = cfg
+            self._ovl_quiet_until = now + 0.3
+            self.overload = False
+            self._ovl_last = -1e9
+        if now < self._ovl_quiet_until:
+            return
+        v = iq.view(np.float32)
+        frac = np.count_nonzero(np.abs(v) > self.CLIP_LEVEL) / max(1, v.size)
+        self.clip_fraction = float(frac)
+        if frac > self.CLIP_FRACTION:
+            self._ovl_last = now
+        self.overload = now - self._ovl_last < self.OVERLOAD_HOLD_S
+
     def _run(self):
         src = self.source
+        self._ovl_cfg = None
+        self._ovl_quiet_until = 0.0
+        self._ovl_last = -1e9
         try:
             src.start()
             last_psd = 0.0
@@ -277,7 +307,7 @@ class RadioEngine:
                     if p is not None:
                         with self._lock:
                             self._spectra.append(p)
-                    self.overload = bool(np.max(np.abs(iq.view(np.float32))) > 0.98)
+                    self._check_overload(src, iq, now)
 
                 if self.listening and self.demod is not None:
                     off = self.listen_freq - src.center_freq

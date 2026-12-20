@@ -6,8 +6,8 @@ where to listen (one Bluetooth advertising channel, Wi-Fi 2.4 GHz channel 6 or
 Wi-Fi 5.8 GHz channel 149, or all of them in turn), routes what the receivers
 hear into the tracker and keeps counters and a log for the Drones tab.
 
-Everything runs at one sample rate (20 Msps) so switching between plans is a
-retune only, never a stream restart. Receive only.
+Wi-Fi needs 20 Msps; Bluetooth runs at 8 Msps, which halves the USB traffic and
+CPU load while listening there (switching costs a quick stream restart). Receive only.
 """
 from __future__ import annotations
 
@@ -17,13 +17,14 @@ import time
 
 from .decoders import remoteid
 
-RATE = 20e6
+RATE = 20e6             # Wi-Fi plans (and the rate the drone modes start at)
+BLE_RATE = 8e6          # Bluetooth plans: one 2 MHz channel needs far less
 
 # BLE advertising channels (MHz) and the two Wi-Fi channels Remote ID beacons use
 BLE_ADV = {37: 2402e6, 38: 2426e6, 39: 2480e6}
 WIFI_24 = 2437e6        # 2.4 GHz channel 6
 WIFI_58 = 5745e6        # 5.8 GHz channel 149
-BLE_OFFSET = 4e6        # tune this far above the BLE channel to keep it off the centre (DC) spike
+BLE_OFFSET = 2e6        # tune this far above the BLE channel to keep it off the centre (DC) spike
 
 # plan key -> (label, kind, RF frequency of the channel)
 PLANS = {
@@ -236,6 +237,14 @@ class RemoteIdReceiver:
     def _go(self, engine, src, plan: str, dwell: float) -> None:
         self.current = plan
         center = plan_center(plan)
+        if getattr(src, "can_set_rate", False):
+            rate, bb = (BLE_RATE, None) if PLANS[plan][1] == "ble" else (RATE, RATE)
+            if src.sample_rate != rate:
+                src.set_bandwidth(bb)           # automatic (~6 MHz) for Bluetooth, 20 MHz for Wi-Fi
+                src.set_sample_rate(rate)       # restarts the stream on a HackRF
+                engine._new_demod()
+                self._settle = self.SETTLE_BLOCKS
+                self.gap()
         if src.center_freq != center:
             src.set_center_freq(center)
             engine._retune_demod()
