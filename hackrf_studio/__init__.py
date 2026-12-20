@@ -1,0 +1,2 @@
+"""HackRF Studio: a receive-only spectrum, waterfall, listening and recording app for HackRF One."""
+__version__ = "0.2.0"

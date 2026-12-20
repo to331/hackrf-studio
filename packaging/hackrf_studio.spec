@@ -1,0 +1,89 @@
+# PyInstaller spec for a portable, one-folder Windows build of HackRF Studio.
+# Build from the repo root inside the hackrf-studio conda env:
+#     pyinstaller --noconfirm --clean packaging\hackrf_studio.spec
+# (tools\build_exe.bat does all of this.)
+import glob
+import os
+import sys
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+prefix = sys.prefix
+lib_bin = os.path.join(prefix, "Library", "bin")          # conda on Windows
+lib_dir = os.path.join(prefix, "Library", "lib")
+if not os.path.isdir(lib_bin):                              # conda on Linux/macOS
+    lib_bin = os.path.join(prefix, "lib")
+    lib_dir = os.path.join(prefix, "lib")
+
+binaries = []
+# SoapySDR plugin modules (HackRFSupport) keep their relative folder so the
+# launcher can point SOAPY_SDR_PLUGIN_PATH at them.
+for mod_dir in glob.glob(os.path.join(lib_dir, "SoapySDR", "modules*")):
+    for f in glob.glob(os.path.join(mod_dir, "*")):
+        if f.lower().endswith((".dll", ".so", ".dylib")):
+            binaries.append((f, os.path.join("lib", "SoapySDR", os.path.basename(mod_dir))))
+# Libraries the HackRF module needs (PyInstaller also follows DLL imports).
+for pattern in ("SoapySDR*.dll", "hackrf*.dll", "libusb-1.0*.dll", "libwinpthread*.dll", "pthread*.dll"):
+    for f in glob.glob(os.path.join(lib_bin, pattern)):
+        binaries.append((f, "."))
+# hackrf_info.exe is handy for checking the radio on a new PC.
+for tool in ("hackrf_info.exe",):
+    p = os.path.join(lib_bin, tool)
+    if os.path.exists(p):
+        binaries.append((p, "tools"))
+
+datas = [
+    (os.path.join(ROOT, "hackrf_studio", "presets.json"), "hackrf_studio"),
+    (os.path.join(ROOT, "hackrf_studio", "web"), os.path.join("hackrf_studio", "web")),
+]
+
+a = Analysis(
+    [os.path.join(ROOT, "packaging", "launcher.py")],
+    pathex=[ROOT],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=["SoapySDR", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
+                   "sounddevice", "scipy.signal", "scipy.special"],
+    excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
+    noarchive=False,
+)
+# Drop Qt modules the app never uses (3D, charts, multimedia, QML controls...).
+# QtWebEngine still needs Qml/Quick/QmlModels, WebChannel, Positioning and Network.
+_UNUSED_QT = (
+    "3d", "quick3d", "charts", "datavisualization", "graphs", "multimedia", "spatialaudio",
+    "location", "pdf", "labs", "designer", "sensors", "serialport", "serialbus", "bluetooth",
+    "nfc", "remoteobjects", "scxml", "statemachine", "texttospeech", "virtualkeyboard",
+    "quickcontrols2", "quicktest", "quickdialogs", "quicklayouts", "quicktimeline",
+    "quickeffects", "quickparticles", "quickshapes", "quickvectorimage",
+    "shadertools", "httpserver", "protobuf", "grpc", "uitools", "help", "sql", "test",
+    "qmllocalstorage", "qmlxmllistmodel", "qmlnetwork", "qmldesignsupport", "lottie",
+    "wayland", "eglfs", "webview", "networkauth", "concurrent", "xml",
+)
+
+
+def _keep(dest: str) -> bool:
+    d = dest.replace("\\", "/").lower()
+    if "pyside6" not in d:
+        return True
+    name = d.rsplit("/", 1)[-1]
+    if "/qml/" in d:          # QML import plugins: WebEngine widgets need none
+        return False
+    if "/translations/" in d:  # keep English only (Chromium falls back to en-US)
+        return "en-us" in name or name.startswith("qtwebengine_en") or name.endswith("_en.qm")
+    stem = name.replace("libqt6", "").replace("qt6", "").replace("qt", "", 1)
+    return not any(stem.startswith(u) for u in _UNUSED_QT)
+
+
+a.binaries = [b for b in a.binaries if _keep(b[0])]
+a.datas = [d for d in a.datas if _keep(d[0])]
+
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="HackRF Studio",
+    console=False,
+    disable_windowed_traceback=False,
+)
+coll = COLLECT(exe, a.binaries, a.datas, name="HackRF Studio")

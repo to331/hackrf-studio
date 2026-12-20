@@ -1,0 +1,1568 @@
+{
+ "version": 1,
+ "categories": [
+  {
+   "name": "Broadcast FM radio",
+   "note": "US stations sit on odd tenths (88.1, 88.3 ...). Use 200 kHz step.",
+   "items": [
+    [
+     88.1,
+     "WFM",
+     "FM band bottom (88.1)",
+     "Scan up from here; click stations in the waterfall"
+    ],
+    [
+     91.5,
+     "WFM",
+     "FM 91.5",
+     "Public/college radio usually sits 88-92 MHz"
+    ],
+    [
+     95.5,
+     "WFM",
+     "FM 95.5",
+     ""
+    ],
+    [
+     98.7,
+     "WFM",
+     "FM 98.7",
+     ""
+    ],
+    [
+     101.1,
+     "WFM",
+     "FM 101.1",
+     ""
+    ],
+    [
+     104.3,
+     "WFM",
+     "FM 104.3",
+     ""
+    ],
+    [
+     107.9,
+     "WFM",
+     "FM band top (107.9)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Aircraft and aviation",
+   "note": "Airband is AM with 8.33 or 25 kHz channels.",
+   "items": [
+    [
+     1090.0,
+     "ADSB",
+     "ADS-B aircraft map (1090 MHz)",
+     "Opens the Aircraft tab and decodes nearby planes"
+    ],
+    [
+     978.0,
+     "VIEW",
+     "UAT (978 MHz, US general aviation ADS-B)",
+     "Spectrum view only",
+     {
+      "rate": 4000000.0
+     }
+    ],
+    [
+     121.5,
+     "AM",
+     "Aviation emergency (Guard)",
+     "International distress frequency"
+    ],
+    [
+     243.0,
+     "AM",
+     "Military emergency (Guard)",
+     ""
+    ],
+    [
+     122.75,
+     "AM",
+     "Air-to-air (fixed wing)",
+     ""
+    ],
+    [
+     123.025,
+     "AM",
+     "Helicopter air-to-air",
+     ""
+    ],
+    [
+     123.45,
+     "AM",
+     "Air-to-air (unofficial chat)",
+     ""
+    ],
+    [
+     122.8,
+     "AM",
+     "UNICOM / CTAF (common)",
+     "Non-towered airports"
+    ],
+    [
+     122.9,
+     "AM",
+     "MULTICOM",
+     ""
+    ],
+    [
+     122.7,
+     "AM",
+     "UNICOM / CTAF",
+     ""
+    ],
+    [
+     123.0,
+     "AM",
+     "UNICOM / CTAF",
+     ""
+    ],
+    [
+     122.0,
+     "AM",
+     "Flight Watch (legacy) / CTAF",
+     ""
+    ],
+    [
+     118.0,
+     "AM",
+     "Airband start (118-137 MHz)",
+     "Tower, approach and centre frequencies are local"
+    ],
+    [
+     131.55,
+     "AM",
+     "ACARS (primary US)",
+     "Aircraft data link; sounds like buzzing"
+    ],
+    [
+     130.025,
+     "AM",
+     "ACARS (secondary US)",
+     ""
+    ],
+    [
+     129.125,
+     "AM",
+     "ACARS",
+     ""
+    ],
+    [
+     131.125,
+     "AM",
+     "ACARS",
+     ""
+    ],
+    [
+     136.975,
+     "AM",
+     "VDL Mode 2 (CSMA)",
+     "Digital aircraft data"
+    ]
+   ]
+  },
+  {
+   "name": "Weather",
+   "note": "",
+   "items": [
+    [
+     162.4,
+     "NFM",
+     "NOAA Weather Radio WX2",
+     ""
+    ],
+    [
+     162.425,
+     "NFM",
+     "NOAA Weather Radio WX4",
+     ""
+    ],
+    [
+     162.45,
+     "NFM",
+     "NOAA Weather Radio WX5",
+     ""
+    ],
+    [
+     162.475,
+     "NFM",
+     "NOAA Weather Radio WX3",
+     ""
+    ],
+    [
+     162.5,
+     "NFM",
+     "NOAA Weather Radio WX6",
+     ""
+    ],
+    [
+     162.525,
+     "NFM",
+     "NOAA Weather Radio WX7",
+     ""
+    ],
+    [
+     162.55,
+     "NFM",
+     "NOAA Weather Radio WX1",
+     "One of these 7 is your local station"
+    ],
+    [
+     403.0,
+     "NFM",
+     "Weather balloons (radiosondes, 400-406 MHz)",
+     "Launched twice a day from NWS sites",
+     {
+      "bw": 25000
+     }
+    ],
+    [
+     137.1,
+     "WFM",
+     "Meteor-M weather satellite LRPT",
+     "Satellite passes only; may change",
+     {
+      "bw": 150000
+     }
+    ],
+    [
+     137.9,
+     "WFM",
+     "Meteor-M weather satellite LRPT (alt)",
+     "",
+     {
+      "bw": 150000
+     }
+    ],
+    [
+     1694.1,
+     "VIEW",
+     "GOES weather satellite HRIT",
+     "Needs a dish and LNA",
+     {
+      "rate": 2000000.0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "Marine VHF",
+   "note": "",
+   "items": [
+    [
+     156.8,
+     "NFM",
+     "Ch 16 Distress and calling",
+     ""
+    ],
+    [
+     156.45,
+     "NFM",
+     "Ch 9 Boater calling",
+     ""
+    ],
+    [
+     156.65,
+     "NFM",
+     "Ch 13 Bridge-to-bridge",
+     ""
+    ],
+    [
+     157.1,
+     "NFM",
+     "Ch 22A Coast Guard liaison",
+     ""
+    ],
+    [
+     156.3,
+     "NFM",
+     "Ch 6 Ship safety",
+     ""
+    ],
+    [
+     156.425,
+     "NFM",
+     "Ch 68 Non-commercial",
+     ""
+    ],
+    [
+     156.625,
+     "NFM",
+     "Ch 72 Ship-to-ship",
+     ""
+    ],
+    [
+     156.525,
+     "NFM",
+     "Ch 70 DSC (digital calling)",
+     "Data bursts"
+    ],
+    [
+     161.975,
+     "NFM",
+     "AIS 1 (ship positions)",
+     "Data"
+    ],
+    [
+     162.025,
+     "NFM",
+     "AIS 2 (ship positions)",
+     "Data"
+    ]
+   ]
+  },
+  {
+   "name": "FRS / GMRS walkie-talkies",
+   "note": "",
+   "items": [
+    [
+     462.5625,
+     "NFM",
+     "FRS/GMRS ch 1",
+     ""
+    ],
+    [
+     462.5875,
+     "NFM",
+     "FRS/GMRS ch 2",
+     ""
+    ],
+    [
+     462.6125,
+     "NFM",
+     "FRS/GMRS ch 3",
+     ""
+    ],
+    [
+     462.6375,
+     "NFM",
+     "FRS/GMRS ch 4",
+     ""
+    ],
+    [
+     462.6625,
+     "NFM",
+     "FRS/GMRS ch 5",
+     ""
+    ],
+    [
+     462.6875,
+     "NFM",
+     "FRS/GMRS ch 6",
+     ""
+    ],
+    [
+     462.7125,
+     "NFM",
+     "FRS/GMRS ch 7",
+     ""
+    ],
+    [
+     467.5625,
+     "NFM",
+     "FRS/GMRS ch 8",
+     ""
+    ],
+    [
+     467.5875,
+     "NFM",
+     "FRS/GMRS ch 9",
+     ""
+    ],
+    [
+     467.6125,
+     "NFM",
+     "FRS/GMRS ch 10",
+     ""
+    ],
+    [
+     467.6375,
+     "NFM",
+     "FRS/GMRS ch 11",
+     ""
+    ],
+    [
+     467.6625,
+     "NFM",
+     "FRS/GMRS ch 12",
+     ""
+    ],
+    [
+     467.6875,
+     "NFM",
+     "FRS/GMRS ch 13",
+     ""
+    ],
+    [
+     467.7125,
+     "NFM",
+     "FRS/GMRS ch 14",
+     ""
+    ],
+    [
+     462.55,
+     "NFM",
+     "FRS/GMRS ch 15",
+     ""
+    ],
+    [
+     462.575,
+     "NFM",
+     "FRS/GMRS ch 16",
+     ""
+    ],
+    [
+     462.6,
+     "NFM",
+     "FRS/GMRS ch 17",
+     ""
+    ],
+    [
+     462.625,
+     "NFM",
+     "FRS/GMRS ch 18",
+     ""
+    ],
+    [
+     462.65,
+     "NFM",
+     "FRS/GMRS ch 19",
+     ""
+    ],
+    [
+     462.675,
+     "NFM",
+     "FRS/GMRS ch 20",
+     ""
+    ],
+    [
+     462.7,
+     "NFM",
+     "FRS/GMRS ch 21",
+     ""
+    ],
+    [
+     462.725,
+     "NFM",
+     "FRS/GMRS ch 22",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "MURS and business",
+   "note": "",
+   "items": [
+    [
+     151.82,
+     "NFM",
+     "MURS 1",
+     "Licence-free"
+    ],
+    [
+     151.88,
+     "NFM",
+     "MURS 2",
+     ""
+    ],
+    [
+     151.94,
+     "NFM",
+     "MURS 3",
+     ""
+    ],
+    [
+     154.57,
+     "NFM",
+     "MURS 4 (Blue Dot)",
+     ""
+    ],
+    [
+     154.6,
+     "NFM",
+     "MURS 5 (Green Dot)",
+     ""
+    ],
+    [
+     151.625,
+     "NFM",
+     "Business itinerant (Red Dot)",
+     "Stores, events"
+    ],
+    [
+     464.5,
+     "NFM",
+     "Business itinerant (Brown Dot)",
+     ""
+    ],
+    [
+     464.55,
+     "NFM",
+     "Business itinerant (Yellow Dot)",
+     ""
+    ],
+    [
+     467.7625,
+     "NFM",
+     "Business itinerant (J Dot)",
+     ""
+    ],
+    [
+     467.8125,
+     "NFM",
+     "Business itinerant (K Dot)",
+     ""
+    ],
+    [
+     467.85,
+     "NFM",
+     "Business (Silver Star)",
+     ""
+    ],
+    [
+     467.875,
+     "NFM",
+     "Business (Gold Star)",
+     ""
+    ],
+    [
+     467.9,
+     "NFM",
+     "Business (Red Star)",
+     ""
+    ],
+    [
+     467.925,
+     "NFM",
+     "Business (Blue Star)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "CB radio (27 MHz)",
+   "note": "HackRF below ~30 MHz needs a long-wire antenna.",
+   "items": [
+    [
+     26.965,
+     "AM",
+     "CB ch 1",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     26.975,
+     "AM",
+     "CB ch 2",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     26.985,
+     "AM",
+     "CB ch 3",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.005,
+     "AM",
+     "CB ch 4",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.015,
+     "AM",
+     "CB ch 5",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.025,
+     "AM",
+     "CB ch 6",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.035,
+     "AM",
+     "CB ch 7",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.055,
+     "AM",
+     "CB ch 8",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.065,
+     "AM",
+     "CB ch 9 (emergency)",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.075,
+     "AM",
+     "CB ch 10",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.085,
+     "AM",
+     "CB ch 11",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.105,
+     "AM",
+     "CB ch 12",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.115,
+     "AM",
+     "CB ch 13",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.125,
+     "AM",
+     "CB ch 14",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.135,
+     "AM",
+     "CB ch 15",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.155,
+     "AM",
+     "CB ch 16",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.165,
+     "AM",
+     "CB ch 17",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.175,
+     "AM",
+     "CB ch 18",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.185,
+     "AM",
+     "CB ch 19 (highway/truckers)",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.205,
+     "AM",
+     "CB ch 20",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.215,
+     "AM",
+     "CB ch 21",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.225,
+     "AM",
+     "CB ch 22",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.255,
+     "AM",
+     "CB ch 23",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.235,
+     "AM",
+     "CB ch 24",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.245,
+     "AM",
+     "CB ch 25",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.265,
+     "AM",
+     "CB ch 26",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.275,
+     "AM",
+     "CB ch 27",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.285,
+     "AM",
+     "CB ch 28",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.295,
+     "AM",
+     "CB ch 29",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.305,
+     "AM",
+     "CB ch 30",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.315,
+     "AM",
+     "CB ch 31",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.325,
+     "AM",
+     "CB ch 32",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.335,
+     "AM",
+     "CB ch 33",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.345,
+     "AM",
+     "CB ch 34",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.355,
+     "AM",
+     "CB ch 35",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.365,
+     "AM",
+     "CB ch 36",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.375,
+     "AM",
+     "CB ch 37",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.385,
+     "LSB",
+     "CB ch 38 (LSB calling)",
+     "",
+     {
+      "bw": 3000
+     }
+    ],
+    [
+     27.395,
+     "AM",
+     "CB ch 39",
+     "",
+     {
+      "bw": 10000
+     }
+    ],
+    [
+     27.405,
+     "AM",
+     "CB ch 40",
+     "",
+     {
+      "bw": 10000
+     }
+    ]
+   ]
+  },
+  {
+   "name": "Amateur radio: VHF/UHF",
+   "note": "",
+   "items": [
+    [
+     146.52,
+     "NFM",
+     "2 m national simplex calling",
+     ""
+    ],
+    [
+     146.55,
+     "NFM",
+     "2 m simplex",
+     ""
+    ],
+    [
+     146.58,
+     "NFM",
+     "2 m simplex",
+     ""
+    ],
+    [
+     144.39,
+     "NFM",
+     "APRS (North America)",
+     "Packet position reports"
+    ],
+    [
+     144.2,
+     "USB",
+     "2 m SSB calling",
+     ""
+    ],
+    [
+     145.8,
+     "NFM",
+     "ISS voice downlink",
+     "During ISS passes"
+    ],
+    [
+     145.825,
+     "NFM",
+     "ISS APRS digipeater",
+     ""
+    ],
+    [
+     223.5,
+     "NFM",
+     "1.25 m simplex calling",
+     ""
+    ],
+    [
+     446.0,
+     "NFM",
+     "70 cm simplex calling",
+     ""
+    ],
+    [
+     432.1,
+     "USB",
+     "70 cm SSB calling",
+     ""
+    ],
+    [
+     52.525,
+     "NFM",
+     "6 m FM calling",
+     ""
+    ],
+    [
+     50.125,
+     "USB",
+     "6 m SSB calling",
+     ""
+    ],
+    [
+     50.313,
+     "USB",
+     "6 m FT8",
+     "Digital mode"
+    ],
+    [
+     1296.1,
+     "USB",
+     "23 cm SSB calling",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Amateur radio: HF",
+   "note": "HF needs a long-wire antenna; HackRF is weak below 10 MHz.",
+   "items": [
+    [
+     3.9,
+     "LSB",
+     "80 m phone",
+     ""
+    ],
+    [
+     7.2,
+     "LSB",
+     "40 m phone",
+     ""
+    ],
+    [
+     7.074,
+     "USB",
+     "40 m FT8",
+     "Digital"
+    ],
+    [
+     14.2,
+     "USB",
+     "20 m phone",
+     ""
+    ],
+    [
+     14.074,
+     "USB",
+     "20 m FT8",
+     "Digital"
+    ],
+    [
+     14.23,
+     "USB",
+     "20 m SSTV",
+     "Slow-scan TV pictures"
+    ],
+    [
+     18.13,
+     "USB",
+     "17 m phone",
+     ""
+    ],
+    [
+     21.3,
+     "USB",
+     "15 m phone",
+     ""
+    ],
+    [
+     24.95,
+     "USB",
+     "12 m phone",
+     ""
+    ],
+    [
+     28.4,
+     "USB",
+     "10 m phone",
+     ""
+    ],
+    [
+     29.6,
+     "NFM",
+     "10 m FM calling",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Shortwave and time signals",
+   "note": "",
+   "items": [
+    [
+     2.5,
+     "AM",
+     "WWV time signal 2.5 MHz",
+     "Fort Collins, CO"
+    ],
+    [
+     5.0,
+     "AM",
+     "WWV time signal 5 MHz",
+     ""
+    ],
+    [
+     10.0,
+     "AM",
+     "WWV time signal 10 MHz",
+     "Usually the strongest in daytime"
+    ],
+    [
+     15.0,
+     "AM",
+     "WWV time signal 15 MHz",
+     ""
+    ],
+    [
+     20.0,
+     "AM",
+     "WWV time signal 20 MHz",
+     ""
+    ],
+    [
+     5.95,
+     "AM",
+     "49 m broadcast band",
+     "Best at night"
+    ],
+    [
+     7.3,
+     "AM",
+     "41 m broadcast band",
+     ""
+    ],
+    [
+     9.65,
+     "AM",
+     "31 m broadcast band",
+     ""
+    ],
+    [
+     11.8,
+     "AM",
+     "25 m broadcast band",
+     ""
+    ],
+    [
+     13.7,
+     "AM",
+     "22 m broadcast band",
+     ""
+    ],
+    [
+     15.4,
+     "AM",
+     "19 m broadcast band",
+     "Best in daytime"
+    ],
+    [
+     17.7,
+     "AM",
+     "16 m broadcast band",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Public safety interop (analog)",
+   "note": "",
+   "items": [
+    [
+     155.7525,
+     "NFM",
+     "VCALL10 national calling",
+     "Most local agencies are digital/trunked"
+    ],
+    [
+     151.1375,
+     "NFM",
+     "VTAC11",
+     ""
+    ],
+    [
+     154.4525,
+     "NFM",
+     "VTAC12",
+     ""
+    ],
+    [
+     158.7375,
+     "NFM",
+     "VTAC13",
+     ""
+    ],
+    [
+     159.4725,
+     "NFM",
+     "VTAC14",
+     ""
+    ],
+    [
+     453.2125,
+     "NFM",
+     "UCALL40 national calling",
+     ""
+    ],
+    [
+     453.4625,
+     "NFM",
+     "UTAC41",
+     ""
+    ],
+    [
+     453.7125,
+     "NFM",
+     "UTAC42",
+     ""
+    ],
+    [
+     453.8625,
+     "NFM",
+     "UTAC43",
+     ""
+    ],
+    [
+     155.16,
+     "NFM",
+     "Search and rescue (common)",
+     ""
+    ],
+    [
+     155.34,
+     "NFM",
+     "Hospital / EMS (HEAR)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Railroad (AAR)",
+   "note": "",
+   "items": [
+    [
+     160.215,
+     "NFM",
+     "AAR ch 10 (rail band start)",
+     "Railroads use 160.215-161.565 MHz"
+    ],
+    [
+     160.8,
+     "NFM",
+     "AAR road channel",
+     ""
+    ],
+    [
+     161.1,
+     "NFM",
+     "AAR road channel",
+     ""
+    ],
+    [
+     161.37,
+     "NFM",
+     "AAR road channel",
+     ""
+    ],
+    [
+     452.95,
+     "NFM",
+     "End-of-train device (EOT)",
+     "Data"
+    ],
+    [
+     457.95,
+     "NFM",
+     "Head-of-train device (HOT)",
+     "Data"
+    ]
+   ]
+  },
+  {
+   "name": "Satellites and space",
+   "note": "",
+   "items": [
+    [
+     145.8,
+     "NFM",
+     "ISS voice downlink",
+     ""
+    ],
+    [
+     437.8,
+     "NFM",
+     "ISS cross-band repeater downlink",
+     ""
+    ],
+    [
+     1420.405751,
+     "VIEW",
+     "Hydrogen line (radio astronomy)",
+     "Needs dish + LNA",
+     {
+      "rate": 2000000.0
+     }
+    ],
+    [
+     1575.42,
+     "VIEW",
+     "GPS L1",
+     "Below the noise; you'll see nothing obvious",
+     {
+      "rate": 4000000.0
+     }
+    ],
+    [
+     1626.0,
+     "VIEW",
+     "Iridium satellites (1616-1626.5)",
+     "Short bursts in the waterfall",
+     {
+      "rate": 10000000.0
+     }
+    ],
+    [
+     1545.0,
+     "VIEW",
+     "Inmarsat L-band",
+     "Needs a patch antenna",
+     {
+      "rate": 4000000.0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "Remotes, sensors and IoT",
+   "note": "",
+   "items": [
+    [
+     315.0,
+     "AM",
+     "315 MHz key fobs / garage / TPMS (US)",
+     "Short bursts",
+     {
+      "bw": 15000
+     }
+    ],
+    [
+     433.92,
+     "AM",
+     "433.92 MHz weather stations, sensors",
+     "",
+     {
+      "bw": 15000
+     }
+    ],
+    [
+     390.0,
+     "AM",
+     "390 MHz garage door openers",
+     "",
+     {
+      "bw": 15000
+     }
+    ],
+    [
+     345.0,
+     "AM",
+     "345 MHz home security sensors",
+     "",
+     {
+      "bw": 15000
+     }
+    ],
+    [
+     319.5,
+     "AM",
+     "319.5 MHz security sensors",
+     "",
+     {
+      "bw": 15000
+     }
+    ],
+    [
+     915.0,
+     "VIEW",
+     "902-928 MHz ISM (LoRa, meters)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     929.5,
+     "NFM",
+     "Pagers (929-932 MHz)",
+     "Data bursts"
+    ],
+    [
+     152.48,
+     "NFM",
+     "Pager (VHF)",
+     "Data"
+    ],
+    [
+     49.86,
+     "NFM",
+     "Old baby monitors / cordless (49 MHz)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Spectrum views (Wi-Fi, cellular, TV)",
+   "note": "",
+   "items": [
+    [
+     2412.0,
+     "VIEW",
+     "Wi-Fi 2.4 GHz ch 1",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     2437.0,
+     "VIEW",
+     "Wi-Fi 2.4 GHz ch 6",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     2462.0,
+     "VIEW",
+     "Wi-Fi 2.4 GHz ch 11",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     2441.0,
+     "VIEW",
+     "Bluetooth band (2402-2480)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     5180.0,
+     "VIEW",
+     "Wi-Fi 5 GHz ch 36",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     5745.0,
+     "VIEW",
+     "Wi-Fi 5 GHz ch 149",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     5800.0,
+     "VIEW",
+     "5.8 GHz FPV / cordless",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     739.0,
+     "VIEW",
+     "LTE band 12/17 downlink (AT&T/T-Mobile)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     751.0,
+     "VIEW",
+     "LTE band 13 downlink (Verizon)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     634.5,
+     "VIEW",
+     "Band 71 downlink (T-Mobile 600)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     881.5,
+     "VIEW",
+     "Cellular 850 downlink (band 5)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     1960.0,
+     "VIEW",
+     "PCS 1900 downlink (band 2/25)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     2130.0,
+     "VIEW",
+     "AWS downlink (band 4/66)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     3600.0,
+     "VIEW",
+     "CBRS 3.55-3.7 GHz",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     3800.0,
+     "VIEW",
+     "5G C-band (n77)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     195.0,
+     "VIEW",
+     "Digital TV VHF-high (ch 7-13)",
+     "6 MHz-wide ATSC blocks",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     503.0,
+     "VIEW",
+     "Digital TV UHF (ch 14-20)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     557.0,
+     "VIEW",
+     "Digital TV UHF (ch 23-29)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ]
+   ]
+  }
+ ]
+}

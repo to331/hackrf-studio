@@ -1,0 +1,15 @@
+HackRF Studio (portable Windows build) - receive only
+
+Run "HackRF Studio.exe" in this folder. Nothing else needs installing,
+except on a PC that has never used a HackRF:
+
+  1. Plug in the HackRF and run  tools\hackrf_info.exe  from this folder
+     (double-click or run it in a Command Prompt).
+  2. If it says "No HackRF boards found", install the WinUSB driver once with
+     Zadig (https://zadig.akeo.ie/): Options > List All Devices, pick
+     "HackRF One", target driver "WinUSB", Install Driver.
+
+No HackRF? Choose "Simulator (no hardware)" as the device, or open a recording.
+The aircraft map needs an internet connection for map tiles.
+Settings and "My frequencies" are stored per Windows user.
+If the app fails to start, the error is in %APPDATA%\HackRF Studio\crash.log.
