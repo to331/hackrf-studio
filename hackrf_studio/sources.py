@@ -291,9 +291,12 @@ class SimulatedSource(IQSource):
     """Fake band with a broadcast FM station, an AM carrier and an NFM channel.
 
     The stations sit at fixed *absolute* frequencies so tuning around works:
-        100.1 MHz  WFM, tone melody
+        100.1 MHz  WFM, tone melody, with RDS ("SIM FM")
         100.6 MHz  AM,  1 kHz tone
-         99.7 MHz  NFM, 600 Hz tone, keyed on/off
+         99.7 MHz  NFM, 600 Hz tone with a 100.0 Hz CTCSS tone, keyed on/off
+       144.100 MHz Morse code ("CQ CQ DE N0CALL") on a CW carrier
+       144.390 MHz APRS packets every 8 s
+       161.975 / 162.025 MHz  AIS ship reports
        1090.0 MHz  ADS-B from a few made-up aircraft circling `adsb_home`
     """
 
@@ -310,6 +313,10 @@ class SimulatedSource(IQSource):
         self.noise_db = -70.0
         self.adsb_home = (41.978, -87.905)
         self._planes = None
+        self._rds = None
+        self._bursts: dict = {}
+        self._cw_env = None
+        self._ships = None
 
     def start(self):
         self._t_next = time.monotonic()
@@ -342,16 +349,108 @@ class SimulatedSource(IQSource):
                 amp = 10 ** (-38 / 20) * (1 + audio)
             else:
                 keyed = (np.floor(t) % 3) < 2
-                audio = np.sin(2 * np.pi * 600.0 * t)
+                audio = np.sin(2 * np.pi * 600.0 * t) + 0.15 * np.sin(2 * np.pi * 100.0 * t)
                 inst = off + 2.5e3 * audio
                 amp = 10 ** (-45 / 20) * keyed
+            if mode == "WFM":
+                if self._rds is None or self._rds.fs != fs:
+                    from .decoders.rds import RdsModulator, encode_groups
+                    self._rds = RdsModulator(encode_groups(0x54A8, "SIM FM", "HackRF Studio simulator - test song"), fs)
+                    self._rds.n = int(self.t * fs)
+                pilot = 0.09 * np.sin(2 * np.pi * 19_000.0 * t)
+                inst = inst + 75e3 * (pilot + 0.05 * self._rds.block(n))
             ph = self.phases[i] + 2 * np.pi * np.cumsum(inst) / fs
             self.phases[i] = float(ph[-1] % (2 * np.pi))
             x = x + amp * np.exp(1j * ph)
         if abs(self.center_freq - 1090e6) < fs / 2 and round(fs / 1e6) in (2, 4, 8):
             x = x + self._adsb_bursts(n, fs)
+        x = self._extras(x, t, n, fs)
         self.t += n / fs
         return x.astype(np.complex64)
+
+    # ---- decoder test signals ----------------------------------------------------
+    def _in_band(self, f_abs: float, fs: float) -> bool:
+        return abs(f_abs - self.center_freq) < 0.45 * fs
+
+    def _add_bursts(self, x, t, n, fs, key, f_abs, period, phase, make, amp_db, cache=True):
+        """Add a burst signal (made by `make(fs)` at 0 Hz) every `period` seconds."""
+        if not self._in_band(f_abs, fs):
+            return x
+        t0, t1 = t[0], t[0] + n / fs
+        k = math.floor((t0 - phase) / period)
+        while True:
+            start = phase + k * period
+            if start >= t1:
+                break
+            ck = (key, fs, k if not cache else k % 4)
+            b = self._bursts.get(ck)
+            if b is None:
+                b = make(fs, k)
+                if not cache:
+                    self._bursts = {c: v for c, v in self._bursts.items() if c[0] != key}
+                self._bursts[ck] = b
+            i0 = int(round((start - t0) * fs))
+            a, z = max(0, i0), min(n, i0 + b.size)
+            if z > a:
+                seg = b[a - i0:z - i0]
+                off = f_abs - self.center_freq
+                x[a:z] += (10 ** (amp_db / 20) * seg * np.exp(2j * np.pi * off * t[a:z])).astype(np.complex64)
+            k += 1
+        return x
+
+    def _extras(self, x, t, n, fs):
+        # Morse code on 144.100 MHz (a CW carrier, 18 WPM, looping)
+        f_cw = 144.100e6
+        if self._in_band(f_cw, fs):
+            if self._cw_env is None:
+                # on/off keying at 1 ms resolution
+                from .decoders.morse import ENCODE
+                dot = 1.2 / 18
+                seq = []
+                for word in "CQ CQ DE N0CALL N0CALL K".split():
+                    for ch in word:
+                        for sym in ENCODE[ch]:
+                            seq += [1] * int(1000 * (dot if sym == "." else 3 * dot)) + [0] * int(1000 * dot)
+                        seq += [0] * int(1000 * 2 * dot)
+                    seq += [0] * int(1000 * 4 * dot)
+                seq += [0] * 2000
+                self._cw_env = np.array(seq, float)
+            e = self._cw_env[(t * 1000).astype(np.int64) % self._cw_env.size]
+            off = f_cw - self.center_freq
+            x = x + (10 ** (-40 / 20) * e * np.exp(2j * np.pi * off * t)).astype(np.complex64)
+
+        def aprs(fs_, k):
+            from .decoders.afsk import afsk_modulate
+            from .decoders.aprs import encode_ax25
+            from .decoders.common import hdlc_encode
+            lat, lon = self.adsb_home
+            la, lo = abs(lat + 0.02), abs(lon - 0.03)
+            pos = (f"!{int(la):02d}{(la % 1) * 60:05.2f}{'N' if lat >= 0 else 'S'}/"
+                   f"{int(lo):03d}{(lo % 1) * 60:05.2f}{'W' if lon < 0 else 'E'}>"
+                   f"{(90 * k) % 360:03d}/035 HackRF Studio simulator")
+            frame = encode_ax25("N0CALL-9", "APRS", ["WIDE1-1"], pos)
+            levels = hdlc_encode(frame, preamble_flags=20, postamble_flags=3)
+            audio = afsk_modulate(levels, 48_000.0, 1200.0, 1200.0, 2200.0)
+            tt = np.arange(int(audio.size / 48_000.0 * fs_)) / fs_
+            a = np.interp(tt, np.arange(audio.size) / 48_000.0, audio)
+            return np.exp(2j * np.pi * np.cumsum(3_000.0 * a) / fs_).astype(np.complex64)
+        x = self._add_bursts(x, t, n, fs, "aprs", 144.390e6, 8.0, 1.0, aprs, -45)
+
+        def ais(fs_, k):
+            from .decoders import ais as A
+            if self._ships is None:
+                lat, lon = self.adsb_home
+                self._ships = [(366000001 + i * 1111, f"SIM SHIP {i + 1}", lat + 0.05 * i, lon + 0.08 * i,
+                                4.0 + 3 * i, (60 * i) % 360) for i in range(3)]
+            mmsi, name, la, lo, spd, cog = self._ships[k % len(self._ships)]
+            la += spd / 60.0 * np.cos(np.radians(cog)) * self.t / 3600.0
+            lo += spd / 60.0 * np.sin(np.radians(cog)) * self.t / 3600.0 / max(np.cos(np.radians(la)), 0.1)
+            payload = (A.encode_static(mmsi, name, f"WSIM{k % 3}", 70, "CHICAGO") if k % 4 == 3 else
+                       A.encode_position(mmsi, la, lo, spd, cog, heading=int(cog)))
+            return A.gmsk_modulate(payload, fs_)
+        x = self._add_bursts(x, t, n, fs, "ais_a", 161.975e6, 2.0, 0.3, ais, -50, cache=False)
+        x = self._add_bursts(x, t, n, fs, "ais_b", 162.025e6, 2.0, 1.3, ais, -50, cache=False)
+        return x
 
     # ---- fake aircraft -------------------------------------------------------
     def _adsb_bursts(self, n: int, fs: float) -> np.ndarray:

@@ -15,6 +15,7 @@ import traceback
 import numpy as np
 
 from .audio import AudioOutput
+from .decoders.hub import DecoderHub
 from .dsp import AUDIO_RATE, Demodulator, psd_db
 from .recorder import IQRecorder, WavRecorder
 from .sources import IQSource
@@ -34,6 +35,9 @@ class RadioEngine:
         self.fps = 30.0
 
         self.adsb = None   # AdsbReceiver while the aircraft map is running
+        self.ais = None    # AisReceiver while the ship map is running
+        self.scanner = None  # Scanner while scanning (it retunes from the radio thread)
+        self.decoders = DecoderHub()
         self.iq_rec: IQRecorder | None = None
         self.wav_rec: WavRecorder | None = None
 
@@ -181,6 +185,7 @@ class RadioEngine:
     def _retune_demod(self):
         if self.demod and self.source:
             self.demod.set_offset(self.listen_freq - self.source.center_freq)
+            self.decoders.reset()
 
     def _run(self):
         src = self.source
@@ -203,6 +208,12 @@ class RadioEngine:
                 adsb = self.adsb
                 if adsb is not None:
                     adsb.process(iq, fs, src.center_freq)
+                ais = self.ais
+                if ais is not None:
+                    ais.process(iq, fs, src.center_freq)
+                scanner = self.scanner
+                if scanner is not None:
+                    scanner.step(self, src, iq)
 
                 now = time.monotonic()
                 if now - last_psd >= 1.0 / self.fps:
@@ -217,6 +228,7 @@ class RadioEngine:
                     off = self.listen_freq - src.center_freq
                     if abs(off) < fs / 2:
                         audio = self.demod.process(iq)
+                        self.decoders.process(self.demod, audio)
                     else:
                         audio = np.zeros(int(n * AUDIO_RATE / fs), np.float32)
                     if self.audio:

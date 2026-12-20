@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Aircraft map</title>
+<title>Map</title>
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <script src="leaflet/leaflet.js"></script>
 <style>
@@ -14,13 +14,17 @@
          font: 11px/1.2 Consolas, monospace; padding: 1px 4px; }
   .lbl:before { display: none; }
   .home { color: #4fc3f7; font-size: 22px; text-shadow: 0 0 3px #000; }
+  .ship svg { width: 22px; height: 22px; filter: drop-shadow(0 0 2px #000); }
+  .aprs { width: 14px; height: 14px; border-radius: 7px; background: #66bb6a; border: 2px solid #111;
+          box-shadow: 0 0 3px #000; }
+  .aprs.wx { background: #42a5f5; }
   #info { position: absolute; z-index: 1000; bottom: 8px; left: 8px; color: #ddd;
           background: rgba(20,20,22,.75); font: 12px sans-serif; padding: 4px 8px; border-radius: 4px; }
 </style>
 </head>
 <body>
 <div id="map"></div>
-<div id="info">Waiting for aircraft…</div>
+<div id="info">Start the ADS-B or AIS receiver, or listen to APRS on 144.390 MHz.</div>
 <script>
 const map = L.map('map', { zoomControl: true, worldCopyJump: true }).setView([39.5, -98.35], 4);
 // Esri basemaps need no API key (CARTO now does). Attribution is required.
@@ -34,9 +38,16 @@ const streets = esri('World_Street_Map', 19);
 const satellite = esri('World_Imagery', 19);
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
-L.control.layers({ 'Dark': dark, 'Streets': streets, 'Satellite': satellite, 'OpenStreetMap': osm }).addTo(map);
+const aircraftLayer = L.layerGroup().addTo(map);
+const shipLayer = L.layerGroup().addTo(map);
+const aprsLayer = L.layerGroup().addTo(map);
+L.control.layers({ 'Dark': dark, 'Streets': streets, 'Satellite': satellite, 'OpenStreetMap': osm },
+                 { 'Aircraft': aircraftLayer, 'Ships (AIS)': shipLayer, 'APRS stations': aprsLayer }).addTo(map);
 L.control.scale({ imperial: true, metric: true }).addTo(map);
 
+// names and comments come off the air: never insert them as HTML
+const esc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const planes = {};      // icao -> {marker, trail}
 let homeMarker = null, rings = [], fitted = false, selected = null;
 
@@ -57,7 +68,7 @@ function icon(a) {
 function label(a) {
   const alt = a.altitude == null ? '' : (a.altitude >= 18000 ? 'FL' + Math.round(a.altitude / 100) : a.altitude + ' ft');
   const spd = a.speed == null ? '' : ' ' + a.speed + ' kt';
-  return `<b>${a.callsign || a.icao}</b><br>${alt}${spd}`;
+  return `<b>${esc(a.callsign || a.icao)}</b><br>${alt}${spd}`;
 }
 
 function updateAircraft(list) {
@@ -70,9 +81,9 @@ function updateAircraft(list) {
     let p = planes[a.icao];
     if (!p) {
       p = planes[a.icao] = {
-        marker: L.marker([a.lat, a.lon], { icon: icon(a) }).addTo(map)
+        marker: L.marker([a.lat, a.lon], { icon: icon(a) }).addTo(aircraftLayer)
           .bindTooltip(label(a), { permanent: true, direction: 'right', offset: [12, 0], className: 'lbl' }),
-        trail: L.polyline([], { color: altColor(a.altitude), weight: 2, opacity: .7 }).addTo(map),
+        trail: L.polyline([], { color: altColor(a.altitude), weight: 2, opacity: .7 }).addTo(aircraftLayer),
       };
       p.marker.on('click', () => { selected = a.icao; window.selectedIcao = a.icao; });
     }
@@ -84,15 +95,123 @@ function updateAircraft(list) {
     p.trail.setStyle({ color: altColor(a.altitude) });
   }
   for (const k of Object.keys(planes)) {
-    if (!seen.has(k)) { map.removeLayer(planes[k].marker); map.removeLayer(planes[k].trail); delete planes[k]; }
+    if (!seen.has(k)) { aircraftLayer.removeLayer(planes[k].marker); aircraftLayer.removeLayer(planes[k].trail); delete planes[k]; }
   }
-  document.getElementById('info').textContent =
-    `${list.length} aircraft heard, ${withPos} with position`;
-  if (!fitted && withPos > 0 && !homeMarker) {
-    const pts = list.filter(a => a.lat != null).map(a => [a.lat, a.lon]);
-    map.fitBounds(pts, { padding: [60, 60], maxZoom: 9 });
-    fitted = true;
+  counts.aircraft = [list.length, withPos];
+  showInfo();
+  fitOnce(list);
+}
+
+const counts = { aircraft: [0, 0], ships: [0, 0], aprs: 0 };
+function showInfo() {
+  const parts = [];
+  if (counts.aircraft[0]) parts.push(`${counts.aircraft[0]} aircraft (${counts.aircraft[1]} on map)`);
+  if (counts.ships[0]) parts.push(`${counts.ships[0]} ships and stations (${counts.ships[1]} on map)`);
+  if (counts.aprs) parts.push(`${counts.aprs} APRS stations`);
+  if (parts.length) document.getElementById('info').textContent = parts.join(' · ');
+}
+function fitOnce(list) {
+  if (fitted || homeMarker) return;
+  const pts = list.filter(a => a.lat != null).map(a => [a.lat, a.lon]);
+  if (pts.length) { map.fitBounds(pts, { padding: [60, 60], maxZoom: 10 }); fitted = true; }
+}
+
+// ---- ships (AIS) ------------------------------------------------------------
+const ships = {};
+function shipColor(s) {
+  const t = s.type || '';
+  if (s.kind === 'base') return '#bdbdbd';
+  if (s.kind === 'aid') return '#ffeb3b';
+  if (t.startsWith('Cargo')) return '#66bb6a';
+  if (t.startsWith('Tanker')) return '#ef5350';
+  if (t.startsWith('Passenger')) return '#42a5f5';
+  if (t === 'Fishing') return '#ffa726';
+  if (t === 'Sailing' || t === 'Pleasure craft') return '#ec407a';
+  if (t === 'Tug' || t === 'Pilot' || t === 'Search and rescue' || t === 'Law enforcement') return '#26c6da';
+  return '#e0e0e0';
+}
+function shipIcon(s) {
+  const c = shipColor(s);
+  let svg;
+  if (s.kind === 'base') svg = `<rect x="6" y="6" width="12" height="12" fill="${c}" stroke="#111"/>`;
+  else if (s.kind === 'aid') svg = `<path d="M12 3 L21 12 L12 21 L3 12 Z" fill="${c}" stroke="#111"/>`;
+  else if (s.speed != null && s.speed < 0.5) svg = `<circle cx="12" cy="12" r="6" fill="${c}" stroke="#111"/>`;
+  else svg = `<path d="M12 2 L18 20 L12 16 L6 20 Z" fill="${c}" stroke="#111" stroke-width=".8"/>`;
+  const rot = s.kind === 'ship' ? (s.heading != null ? s.heading : (s.course != null ? s.course : 0)) : 0;
+  return L.divIcon({ html: `<div class="ship" style="transform: rotate(${rot}deg)"><svg viewBox="0 0 24 24">${svg}</svg></div>`,
+                     className: '', iconSize: [22, 22], iconAnchor: [11, 11] });
+}
+function shipLabel(s) {
+  const spd = s.speed != null && s.kind === 'ship' ? ` ${s.speed.toFixed(1)} kn` : '';
+  return `<b>${esc(s.name || s.mmsi)}</b>${spd}`;
+}
+function updateShips(list) {
+  const seen = new Set();
+  let withPos = 0;
+  for (const s of list) {
+    if (s.lat == null) continue;
+    withPos++;
+    seen.add(s.mmsi);
+    let m = ships[s.mmsi];
+    if (!m) {
+      m = ships[s.mmsi] = {
+        marker: L.marker([s.lat, s.lon], { icon: shipIcon(s) }).addTo(shipLayer)
+          .bindTooltip(shipLabel(s), { permanent: true, direction: 'right', offset: [10, 0], className: 'lbl' }),
+        trail: L.polyline([], { color: shipColor(s), weight: 2, opacity: .6 }).addTo(shipLayer),
+      };
+    }
+    m.marker.setLatLng([s.lat, s.lon]);
+    m.marker.setIcon(shipIcon(s));
+    m.marker.setTooltipContent(shipLabel(s));
+    m.marker.setOpacity(s.age > 600 ? 0.45 : 1);
+    m.trail.setLatLngs(s.trail);
   }
+  for (const k of Object.keys(ships)) {
+    if (!seen.has(k)) { shipLayer.removeLayer(ships[k].marker); shipLayer.removeLayer(ships[k].trail); delete ships[k]; }
+  }
+  counts.ships = [list.length, withPos];
+  showInfo();
+  fitOnce(list);
+}
+function focusShip(mmsi) {
+  const m = ships[mmsi];
+  if (m) map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 12));
+}
+
+// ---- APRS -------------------------------------------------------------------
+const stations = {};
+function aprsLabel(a) {
+  return `<b>${esc(a.call)}</b>` + (a.kind ? `<br>${esc(a.kind)}` : '');
+}
+function updateAprs(list) {
+  const seen = new Set();
+  for (const a of list) {
+    seen.add(a.call);
+    let m = stations[a.call];
+    const ic = L.divIcon({ html: `<div class="aprs ${a.kind === 'Weather station' ? 'wx' : ''}"></div>`,
+                           className: '', iconSize: [14, 14], iconAnchor: [7, 7] });
+    if (!m) {
+      m = stations[a.call] = {
+        marker: L.marker([a.lat, a.lon], { icon: ic }).addTo(aprsLayer)
+          .bindTooltip(aprsLabel(a), { permanent: true, direction: 'right', offset: [8, 0], className: 'lbl' }),
+        trail: L.polyline([], { color: '#66bb6a', weight: 2, opacity: .6 }).addTo(aprsLayer),
+      };
+    }
+    m.marker.setLatLng([a.lat, a.lon]);
+    m.marker.setTooltipContent(aprsLabel(a));
+    m.marker.bindPopup(`<b>${esc(a.call)}</b><br>${esc(a.kind)}<br>${esc(a.text)}<br>via ${esc(a.via || 'direct')}`);
+    m.trail.setLatLngs(a.trail);
+  }
+  for (const k of Object.keys(stations)) {
+    if (!seen.has(k)) { aprsLayer.removeLayer(stations[k].marker); aprsLayer.removeLayer(stations[k].trail); delete stations[k]; }
+  }
+  counts.aprs = list.length;
+  showInfo();
+  fitOnce(list);
+}
+function focusAprs(call) {
+  const m = stations[call];
+  if (m) map.setView(m.marker.getLatLng(), Math.max(map.getZoom(), 11));
 }
 
 function setHome(lat, lon) {

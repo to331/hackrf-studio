@@ -1,4 +1,5 @@
-"""Aircraft tab: live Leaflet map (Qt WebEngine) plus a sortable aircraft table."""
+"""Map tab: live Leaflet map (Qt WebEngine) of aircraft (ADS-B), ships (AIS) and
+APRS stations, with a sortable table for each."""
 from __future__ import annotations
 
 import json
@@ -30,6 +31,13 @@ if HAVE_WEBENGINE:
 COLUMNS = ["Callsign", "ICAO", "Altitude (ft)", "Speed (kt)", "Track (°)", "V/S (ft/min)",
            "Distance (NM)", "Latitude", "Longitude", "Msgs", "Seen (s ago)"]
 KEYS = ["callsign", "icao", "altitude", "speed", "track", "vrate", "dist", "lat", "lon", "msgs", "age"]
+SHIP_COLUMNS = ["Name", "MMSI", "Type", "Flag", "Speed (kn)", "Course (°)", "Status", "Destination",
+                "Length (m)", "Latitude", "Longitude", "Msgs", "Seen (s ago)"]
+SHIP_KEYS = ["name", "mmsi", "type", "flag", "speed", "course", "status", "destination", "length",
+             "lat", "lon", "msgs", "age"]
+APRS_COLUMNS = ["Callsign", "Type", "Comment", "Speed (mph)", "Course (°)", "Via", "Latitude", "Longitude",
+                "Packets", "Seen (s ago)"]
+APRS_KEYS = ["call", "kind", "text", "speed", "course", "via", "lat", "lon", "packets", "age"]
 
 
 class _NumItem(QtWidgets.QTableWidgetItem):
@@ -45,10 +53,14 @@ class _NumItem(QtWidgets.QTableWidgetItem):
 class AircraftView(QtWidgets.QWidget):
     startRequested = QtCore.Signal()
     stopRequested = QtCore.Signal()
+    aisStartRequested = QtCore.Signal()
+    aisStopRequested = QtCore.Signal()
 
-    def __init__(self, tracker: AdsbTracker, settings: QtCore.QSettings, parent=None):
+    def __init__(self, tracker: AdsbTracker, settings: QtCore.QSettings, ships=None, aprs=None, parent=None):
         super().__init__(parent)
         self.tracker = tracker
+        self.ships = ships          # AisTracker
+        self.aprs = aprs            # AprsTracker
         self.settings = settings
         self._map_ready = False
 
@@ -62,6 +74,12 @@ class AircraftView(QtWidgets.QWidget):
         self.run_btn.setToolTip("Tunes the HackRF to 1090 MHz at 4 Msps and decodes aircraft broadcasts.")
         self.run_btn.toggled.connect(lambda on: (self.startRequested if on else self.stopRequested).emit())
         bar.addWidget(self.run_btn)
+        self.ais_btn = QtWidgets.QPushButton("⚓ Start AIS receiver")
+        self.ais_btn.setCheckable(True)
+        self.ais_btn.setToolTip("Tunes the HackRF to the marine AIS channels (161.975 and 162.025 MHz)\n"
+                                "and puts ships, base stations and buoys on the map.")
+        self.ais_btn.toggled.connect(lambda on: (self.aisStartRequested if on else self.aisStopRequested).emit())
+        bar.addWidget(self.ais_btn)
         bar.addSpacing(16)
         bar.addWidget(QtWidgets.QLabel("Receiver location  lat"))
         self.lat_edit = QtWidgets.QLineEdit(str(settings.value("home_lat", "")))
@@ -78,8 +96,8 @@ class AircraftView(QtWidgets.QWidget):
                            "places aircraft faster (single-message position decoding).")
         set_btn.clicked.connect(self.apply_home)
         bar.addWidget(set_btn)
-        clear = QtWidgets.QPushButton("Clear list")
-        clear.clicked.connect(self.tracker.clear)
+        clear = QtWidgets.QPushButton("Clear lists")
+        clear.clicked.connect(self._clear_all)
         bar.addWidget(clear)
         bar.addStretch(1)
         self.stats = QtWidgets.QLabel("")
@@ -106,23 +124,50 @@ class AircraftView(QtWidgets.QWidget):
             split.addWidget(lbl)
             self.web = None
 
-        self.table = QtWidgets.QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.setSortingEnabled(True)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table = self._make_table(COLUMNS)
         self.table.cellClicked.connect(self._row_clicked)
         self.table.sortByColumn(6, QtCore.Qt.AscendingOrder)
-        split.addWidget(self.table)
+        self.ship_table = self._make_table(SHIP_COLUMNS)
+        self.ship_table.cellClicked.connect(
+            lambda r, _c: self._focus(self.ship_table, r, 1, "focusShip"))
+        self.aprs_table = self._make_table(APRS_COLUMNS)
+        self.aprs_table.cellClicked.connect(
+            lambda r, _c: self._focus(self.aprs_table, r, 0, "focusAprs"))
+        self.lists = QtWidgets.QTabWidget()
+        self.lists.addTab(self.table, "Aircraft")
+        self.lists.addTab(self.ship_table, "Ships (AIS)")
+        self.lists.addTab(self.aprs_table, "APRS stations")
+        split.addWidget(self.lists)
         split.setSizes([600, 250])
         v.addWidget(split)
 
         self.apply_home(quiet=True)
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _make_table(columns):
+        t = QtWidgets.QTableWidget(0, len(columns))
+        t.setHorizontalHeaderLabels(columns)
+        t.setSortingEnabled(True)
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
+        t.horizontalHeader().setStretchLastSection(True)
+        return t
+
+    def _clear_all(self):
+        self.tracker.clear()
+        if self.ships:
+            self.ships.clear()
+        if self.aprs:
+            self.aprs.clear()
+
+    def _focus(self, table, row, col, fn):
+        item = table.item(row, col)
+        if item:
+            self._js(f"{fn}({json.dumps(item.text())})")
+
     def home(self):
         try:
             lat, lon = float(self.lat_edit.text()), float(self.lon_edit.text())
@@ -162,27 +207,53 @@ class AircraftView(QtWidgets.QWidget):
         self.run_btn.setText("■ Stop ADS-B receiver" if on else "✈ Start ADS-B receiver")
         self.run_btn.blockSignals(False)
 
+    def set_ais_running(self, on: bool):
+        self.ais_btn.blockSignals(True)
+        self.ais_btn.setChecked(on)
+        self.ais_btn.setText("■ Stop AIS receiver" if on else "⚓ Start AIS receiver")
+        self.ais_btn.blockSignals(False)
+
     def refresh(self, receiver_stats: str = ""):
         snap = self.tracker.snapshot()
         self._js(f"updateAircraft({json.dumps(snap)})")
-        with_pos = sum(1 for a in snap if a["lat"] is not None)
-        self.stats.setText(f"{len(snap)} aircraft, {with_pos} on map  {receiver_stats}")
+        parts = []
+        if snap:
+            with_pos = sum(1 for a in snap if a["lat"] is not None)
+            parts.append(f"{len(snap)} aircraft, {with_pos} on map")
+        self._fill(self.table, KEYS, snap, numeric_from=2)
+        if self.ships is not None:
+            ships = self.ships.snapshot()
+            self._js(f"updateShips({json.dumps(ships)})")
+            self._fill(self.ship_table, SHIP_KEYS, ships, numeric_from=4, text_cols={6, 7})
+            if ships:
+                parts.append(f"{len(ships)} ships/stations")
+        if self.aprs is not None:
+            st = self.aprs.snapshot()
+            self._js(f"updateAprs({json.dumps(st)})")
+            self._fill(self.aprs_table, APRS_KEYS, st, numeric_from=3, text_cols={5})
+            if st:
+                parts.append(f"{len(st)} APRS stations")
+        self.stats.setText(", ".join(parts) + (f"  {receiver_stats}" if receiver_stats else ""))
 
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(snap))
-        for r, a in enumerate(snap):
-            for c, k in enumerate(KEYS):
-                val = a[k]
-                if val is None:
+    @staticmethod
+    def _fill(table, keys, rows, numeric_from: int, text_cols=frozenset()):
+        table.setSortingEnabled(False)
+        table.setRowCount(len(rows))
+        for r, a in enumerate(rows):
+            for c, k in enumerate(keys):
+                val = a.get(k)
+                if val is None or val == "":
                     text = ""
                 elif k in ("lat", "lon"):
                     text = f"{val:.4f}"
+                elif isinstance(val, float):
+                    text = f"{val:.1f}"
                 else:
                     text = str(val)
-                it = self.table.item(r, c)
+                it = table.item(r, c)
                 if it is None:
-                    it = _NumItem() if c >= 2 else QtWidgets.QTableWidgetItem()
-                    self.table.setItem(r, c, it)
+                    it = _NumItem() if c >= numeric_from and c not in text_cols else QtWidgets.QTableWidgetItem()
+                    table.setItem(r, c, it)
                 it.setText(text)
-                it.setData(QtCore.Qt.UserRole, val)
-        self.table.setSortingEnabled(True)
+                it.setData(QtCore.Qt.UserRole, val if val != "" else None)
+        table.setSortingEnabled(True)

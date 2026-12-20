@@ -1,0 +1,213 @@
+"""Runs the decoders on the radio thread and hands their output to the GUI.
+
+The GUI picks which decoders are on (`set_enabled`); the radio thread feeds
+them after each block (`process`) and the GUI collects new lines with
+`take_events()` from its timer.
+"""
+from __future__ import annotations
+
+import collections
+import threading
+import time
+import traceback
+from dataclasses import dataclass, field
+
+from ..dsp import AUDIO_RATE, CW_PITCH
+from .ais import AisTracker
+from .aprs import SYMBOLS, AprsDecoder
+from .morse import MorseDecoder
+from .rds import RdsDecoder
+from .same import SameDecoder
+from .tones import DtmfDecoder, ToneDecoder
+
+ALL = ["RDS", "TONES", "DTMF", "APRS", "SAME", "CW"]
+
+LABELS = {
+    "RDS": "RDS (FM station name, song)",
+    "TONES": "CTCSS / DCS tone codes",
+    "DTMF": "DTMF keypad digits",
+    "APRS": "APRS packets (to the map)",
+    "SAME": "SAME weather alerts",
+    "CW": "Morse code",
+}
+
+# listening modes each decoder works in
+MODES_FOR = {
+    "RDS": {"WFM"},
+    "TONES": {"NFM"},
+    "APRS": {"NFM"},
+    "SAME": {"NFM"},
+    "DTMF": {"NFM", "AM", "USB", "LSB"},
+    "CW": {"CW", "AM", "USB", "LSB", "NFM"},
+}
+
+# what is switched on when you pick a mode (a preset can add its own decoder)
+AUTO = {"WFM": {"RDS"}, "NFM": {"TONES", "DTMF"}, "CW": {"CW"}}
+
+
+def auto_decoders(mode: str, extra: str | None = None) -> set[str]:
+    out = set(AUTO.get(mode, set()))
+    if extra in ALL and mode in MODES_FOR[extra]:
+        out.add(extra)
+    return out
+
+
+@dataclass
+class Station:
+    call: str
+    lat: float
+    lon: float
+    symbol: str = ""
+    kind: str = ""
+    text: str = ""
+    speed_mph: float | None = None
+    course: int | None = None
+    via: str = ""
+    packets: int = 0
+    last_seen: float = 0.0
+    trail: list = field(default_factory=list)
+
+
+class AprsTracker:
+    """APRS stations and objects that sent a position (for the map)."""
+
+    def __init__(self):
+        self.stations: dict[str, Station] = {}
+        self.lock = threading.Lock()
+        self.expire_s = 60 * 60.0
+
+    def handle(self, pkt: dict, now: float | None = None) -> None:
+        a = pkt.get("aprs") or {}
+        if "lat" not in a:
+            return
+        now = time.time() if now is None else now
+        call = a.get("name") or pkt["src"]
+        with self.lock:
+            s = self.stations.get(call)
+            if s is None:
+                s = self.stations[call] = Station(call, a["lat"], a["lon"])
+            s.lat, s.lon = a["lat"], a["lon"]
+            s.symbol = a.get("table", "/") + a.get("symbol", "")
+            s.kind = SYMBOLS.get(a.get("symbol", ""), "")
+            if a.get("weather"):
+                s.kind = "Weather station"
+            s.text = a.get("text", "") or s.text
+            s.speed_mph = round(a["speed_kt"] * 1.15078) if a.get("speed_kt") else None
+            s.course = a.get("course")
+            s.via = ",".join(pkt.get("path", []))
+            s.packets += 1
+            s.last_seen = now
+            p = (round(s.lat, 5), round(s.lon, 5))
+            if not s.trail or s.trail[-1] != p:
+                s.trail.append(p)
+                del s.trail[:-200]
+
+    def snapshot(self, now: float | None = None) -> list[dict]:
+        now = time.time() if now is None else now
+        with self.lock:
+            for k in [k for k, s in self.stations.items() if now - s.last_seen > self.expire_s]:
+                del self.stations[k]
+            out = [{"call": s.call, "lat": s.lat, "lon": s.lon, "symbol": s.symbol, "kind": s.kind,
+                    "text": s.text, "speed": s.speed_mph, "course": s.course, "via": s.via,
+                    "packets": s.packets, "age": round(now - s.last_seen), "trail": list(s.trail)}
+                   for s in self.stations.values()]
+        out.sort(key=lambda d: d["age"])
+        return out
+
+    def clear(self):
+        with self.lock:
+            self.stations.clear()
+
+
+class DecoderHub:
+    def __init__(self):
+        self.enabled: frozenset[str] = frozenset()
+        self.active: dict[str, object] = {}
+        self._built_for = None
+        self._events: collections.deque = collections.deque(maxlen=2000)
+        self._lock = threading.Lock()
+        self.aprs = AprsTracker()
+        self.ais = AisTracker()
+        self.state: dict[str, str] = {}      # latest RDS name/text, tone code, ... for the GUI
+        self._failed: set[str] = set()
+
+    # ---- GUI thread ---------------------------------------------------------
+    def set_enabled(self, names) -> None:
+        self.enabled = frozenset(n for n in names if n in ALL)
+
+    def take_events(self) -> list[tuple]:
+        with self._lock:
+            out = list(self._events)
+            self._events.clear()
+        return out
+
+    # ---- radio thread -------------------------------------------------------
+    def emit(self, kind: str, text: str, /, **kw) -> None:
+        now = time.time()
+        if kind == "RDS":
+            if "ps" in kw:
+                self.state["rds_ps"] = kw["ps"]
+            if "rt" in kw:
+                self.state["rds_rt"] = kw["rt"]
+            if "pi" in kw:
+                self.state["rds_pi"] = text
+        elif kind == "Tones":
+            self.state["tone"] = text
+        elif kind == "APRS" and "packet" in kw:
+            self.aprs.handle(kw["packet"], now)
+        elif kind == "AIS" and "message" in kw:
+            pass                              # the AIS receiver fills its tracker itself
+        with self._lock:
+            self._events.append((now, kind, text, kw))
+
+    def reset(self) -> None:
+        """Forget decoder state (after a retune)."""
+        self._built_for = None
+        self.state.clear()
+
+    def _build(self, demod) -> None:
+        self.active = {}
+        self.state.clear()
+        mode, rate = demod.mode, demod.if_rate
+        for name in self.enabled:
+            if mode not in MODES_FOR[name]:
+                continue
+            if name == "RDS":
+                self.active[name] = RdsDecoder(rate, self.emit)
+            elif name == "TONES":
+                self.active[name] = ToneDecoder(rate, self.emit)
+            elif name == "APRS":
+                self.active[name] = AprsDecoder(rate, self.emit)
+            elif name == "SAME":
+                self.active[name] = SameDecoder(rate, self.emit)
+            elif name == "DTMF":
+                self.active[name] = DtmfDecoder(AUDIO_RATE, self.emit)
+            elif name == "CW":
+                self.active[name] = MorseDecoder(AUDIO_RATE, self.emit, tone=CW_PITCH if mode == "CW" else None)
+        self._built_for = (id(demod), mode, demod.bandwidth, self.enabled)
+
+    def process(self, demod, audio) -> None:
+        if not self.enabled:
+            if self.active:
+                self.active = {}
+                self._built_for = None
+            return
+        key = (id(demod), demod.mode, demod.bandwidth, self.enabled)
+        if key != self._built_for:
+            self._build(demod)
+        mpx = demod.mpx
+        for name, dec in list(self.active.items()):
+            try:
+                if name in ("RDS", "TONES", "APRS", "SAME"):
+                    if mpx is not None:
+                        dec.process(mpx)
+                elif name == "CW":
+                    dec.process(audio, demod.audio_gain)
+                else:
+                    dec.process(audio)
+            except Exception as e:      # a decoder bug must not stop the radio
+                del self.active[name]
+                if name not in self._failed:
+                    self._failed.add(name)
+                    traceback.print_exc()
+                    self.emit("Error", f"{name} decoder stopped: {type(e).__name__}: {e}")

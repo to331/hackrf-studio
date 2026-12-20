@@ -31,7 +31,9 @@ jobs:
         run: python tools/fix_qt_dll_conflict.py
 
       - name: Self-tests
-        run: python tests/test_core.py
+        run: |
+          python tests/test_core.py
+          python tests/test_decoders.py
 
       - name: Check tag matches app version
         if: github.event_name == 'release'

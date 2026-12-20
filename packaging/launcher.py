@@ -41,13 +41,14 @@ def _self_test(out_path: str) -> int:
     """Checks the bundle has everything (used by the release build). Writes a report."""
     lines, ok = [], True
 
-    def check(name, fn):
+    def check(name, fn, required=True):
         nonlocal ok
         try:
             lines.append(f"ok   {name}: {fn()}")
         except Exception as e:  # noqa: BLE001
-            ok = False
-            lines.append(f"FAIL {name}: {type(e).__name__}: {e}")
+            if required:
+                ok = False
+            lines.append(f"{'FAIL' if required else 'WARN'} {name}: {type(e).__name__}: {e}")
 
     def soapy():
         import SoapySDR
@@ -69,10 +70,28 @@ def _self_test(out_path: str) -> int:
         assert cs == "KLM1023", cs
         return cs
 
+    def decoders():
+        import importlib
+        for m in ("aprs", "morse", "rds", "same", "tones"):
+            importlib.import_module(f"hackrf_studio.decoders.{m}")
+        from hackrf_studio.decoders import ais
+        from hackrf_studio.decoders.hub import DecoderHub
+        DecoderHub()
+        m = ais.parse_ais(ais.encode_static(366123456, "SELF TEST", "W1AW", 70, "HOME"))
+        assert m["name"] == "SELF TEST", m
+        return "RDS, APRS, AIS, SAME, tones, Morse"
+
+    def sweep():
+        from hackrf_studio.survey import find_hackrf_sweep
+        p = find_hackrf_sweep()
+        if not p:
+            raise FileNotFoundError("hackrf_sweep")
+        return p
+
     def data():
         import hackrf_studio
         base = os.path.dirname(hackrf_studio.__file__)
-        for rel in ("presets.json", os.path.join("web", "map.html"),
+        for rel in ("presets.json", os.path.join("web", "map.html"), os.path.join("web", "app_icon.png"),
                     os.path.join("web", "leaflet", "leaflet.js")):
             if not os.path.exists(os.path.join(base, rel)):
                 raise FileNotFoundError(rel)
@@ -83,6 +102,9 @@ def _self_test(out_path: str) -> int:
     check("SoapySDR + HackRF module", soapy)
     check("Qt WebEngine", lambda: __import__("PySide6.QtWebEngineWidgets").__version__)
     check("ADS-B decoder", adsb)
+    check("decoders", decoders)
+    check("hackrf_sweep (band survey)", sweep, required=False)
+    check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

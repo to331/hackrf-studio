@@ -10,6 +10,7 @@ except on a PC that has never used a HackRF:
      "HackRF One", target driver "WinUSB", Install Driver.
 
 No HackRF? Choose "Simulator (no hardware)" as the device, or open a recording.
-The aircraft map needs an internet connection for map tiles.
+The map (aircraft, ships, APRS) needs an internet connection for map tiles.
+The Band survey tab uses hackrf_sweep.exe, included in this folder.
 Settings and "My frequencies" are stored per Windows user.
 If the app fails to start, the error is in %APPDATA%\HackRF Studio\crash.log.

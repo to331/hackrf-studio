@@ -9,7 +9,8 @@ dependencies:
   - scipy
   - soapysdr                 # SDR hardware abstraction + Python bindings
   - soapysdr-module-hackrf   # SoapySDR plugin for HackRF One
-  - hackrf                   # libhackrf + hackrf_info / hackrf_transfer tools
+  - hackrf                   # libhackrf + hackrf_info / hackrf_sweep tools
+  - openpyxl                 # Excel import/export of the frequency list
   - pip
   - pip:
       - PySide6>=6.6         # Qt GUI, includes Qt WebEngine for the aircraft map

@@ -22,7 +22,8 @@ for mod_dir in glob.glob(os.path.join(lib_dir, "SoapySDR", "modules*")):
         if f.lower().endswith((".dll", ".so", ".dylib")):
             binaries.append((f, os.path.join("lib", "SoapySDR", os.path.basename(mod_dir))))
 # Libraries the HackRF module needs (PyInstaller also follows DLL imports).
-for pattern in ("SoapySDR*.dll", "hackrf*.dll", "libusb-1.0*.dll", "libwinpthread*.dll", "pthread*.dll"):
+for pattern in ("SoapySDR*.dll", "hackrf*.dll", "libusb-1.0*.dll", "libwinpthread*.dll", "pthread*.dll",
+                "fftw3*.dll", "libfftw3*.dll"):
     for f in glob.glob(os.path.join(lib_bin, pattern)):
         binaries.append((f, "."))
 # hackrf_info.exe is handy for checking the radio on a new PC.
@@ -30,6 +31,11 @@ for tool in ("hackrf_info.exe",):
     p = os.path.join(lib_bin, tool)
     if os.path.exists(p):
         binaries.append((p, "tools"))
+# hackrf_sweep runs the Band survey; it sits next to the DLLs it needs.
+for tool in ("hackrf_sweep.exe", "hackrf_sweep"):
+    p = os.path.join(lib_bin, tool)
+    if os.path.exists(p):
+        binaries.append((p, "."))
 
 datas = [
     (os.path.join(ROOT, "hackrf_studio", "presets.json"), "hackrf_studio"),
@@ -42,7 +48,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=["SoapySDR", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
-                   "sounddevice", "scipy.signal", "scipy.special"],
+                   "sounddevice", "scipy.signal", "scipy.special", "scipy.ndimage", "openpyxl"],
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )
@@ -83,6 +89,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="HackRF Studio",
+    icon=os.path.join(ROOT, "packaging", "hackrf_studio.ico"),
     console=False,
     disable_windowed_traceback=False,
 )

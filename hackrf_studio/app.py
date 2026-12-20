@@ -13,12 +13,23 @@ from . import __version__, updater
 from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .audio import AudioOutput
+from .catalog import find_nearest
+from .decoders.ais import AIS_CENTER, AisReceiver
+from .decoders.hub import auto_decoders
+from .decoders_view import DecodersView
 from .dsp import MODES
 from .engine import RadioEngine
+from .presets_view import Preset, PresetsView
+from .scanner import Channel, Scanner
+from .scanner_view import ScannerView
 from .sources import (FileInfo, FileSource, HackRFSource, SimulatedSource, SourceError,
                       guess_dtype, inspect_file)
-from .presets_view import Preset, PresetsView
+from .survey import guess_listen
+from .survey_view import SurveyView
 from .views import SpectrumView
+
+AIS_RATE = 2e6
+ICON = os.path.join(os.path.dirname(__file__), "web", "app_icon.png")
 
 SAMPLE_RATES = [2e6, 4e6, 8e6, 10e6, 12.5e6, 16e6, 20e6]
 STEPS = [("1 kHz", 1e3), ("5 kHz", 5e3), ("6.25 kHz", 6.25e3), ("8.33 kHz", 8.333e3),
@@ -65,16 +76,34 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view = SpectrumView()
         self.view.tuneRequested.connect(self.on_click_tune)
         self.tracker = AdsbTracker()
-        self.aircraft = AircraftView(self.tracker, self.settings)
+        hub = self.engine.decoders
+        self.aircraft = AircraftView(self.tracker, self.settings, ships=hub.ais, aprs=hub.aprs)
         self.aircraft.startRequested.connect(self.start_adsb)
         self.aircraft.stopRequested.connect(self.stop_adsb)
+        self.aircraft.aisStartRequested.connect(self.start_ais)
+        self.aircraft.aisStopRequested.connect(self.stop_ais)
+        self.decoders = DecodersView(self.settings)
+        self.decoders.enabledChanged.connect(self.engine.decoders.set_enabled)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self.view, "Spectrum && waterfall")
-        self.tabs.addTab(self.aircraft, "✈ Aircraft (ADS-B)")
+        self.tabs.addTab(self.aircraft, "🗺 Map (aircraft, ships, APRS)")
+        self.tabs.addTab(self.decoders, "📟 Decoders")
         self.setCentralWidget(self.tabs)
         self._ticks = 0
+        self._scan_current = None
 
         self._build_controls()
+        self.scanner_view = ScannerView(self.presets.groups, self.settings)
+        self.scanner_view.startRequested.connect(self.start_scan)
+        self.scanner_view.stopRequested.connect(self.stop_scan)
+        self.scanner_view.tuneRequested.connect(self.on_scan_hit_tune)
+        self.tabs.addTab(self.scanner_view, "🔎 Scanner")
+        self.survey = SurveyView(self.presets.all_presets, self.settings)
+        self.survey.deviceNeeded.connect(self.on_survey_needs_device)
+        self.survey.tuneRequested.connect(self.on_survey_tune)
+        self.tabs.addTab(self.survey, "📊 Band survey")
+        if os.path.isfile(ICON):
+            self.setWindowIcon(QtGui.QIcon(ICON))
         self._build_menu()
         self._build_status()
         self._load_settings()
@@ -291,6 +320,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.presets = PresetsView()
         self.presets.presetActivated.connect(self.on_preset)
         self.presets.addRequested.connect(self.on_add_preset)
+        self.presets.scanGroupRequested.connect(self.on_scan_group)
+        self.presets.scanPresetRequested.connect(self.on_scan_preset)
+        self.presets.recordRequested.connect(self.on_record_preset)
+        self.presets.surveyRequested.connect(self.on_survey_range)
         pdock = QtWidgets.QDockWidget("Frequencies")
         pdock.setObjectName("presets")
         pdock.setFeatures(QtWidgets.QDockWidget.DockWidgetMovable | QtWidgets.QDockWidget.DockWidgetFloatable
@@ -342,8 +375,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def on_about(self):
         QtWidgets.QMessageBox.about(
             self, "About HackRF Studio",
-            f"<b>HackRF Studio {__version__}</b><br>Receive-only spectrum, listening, recording "
-            f"and ADS-B app for the HackRF One.<br><br>"
+            f"<b>HackRF Studio {__version__}</b><br>Receive-only spectrum, listening, recording, "
+            f"decoding (RDS, APRS, AIS, ADS-B, SAME, tones, Morse), scanning and band-survey app "
+            f"for the HackRF One.<br><br>"
             f"<a href='https://github.com/{updater.REPO}'>github.com/{updater.REPO}</a>")
 
     # ---- updates -------------------------------------------------------------
@@ -489,10 +523,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self._stop_recordings()
             if self.engine.adsb is not None:
                 self.stop_adsb()
+            if self.engine.ais is not None:
+                self.stop_ais()
+            if self.engine.scanner is not None:
+                self.stop_scan()
             self.engine.stop()
             self.start_btn.setText("▶ Start")
             self.status("Stopped")
             return
+        if self.survey.is_running():
+            self.survey.stop()
         rate = self.rate_combo.currentData()
         listen = self.engine.listen_freq
         center = listen - self._tune_offset()
@@ -539,6 +579,10 @@ class MainWindow(QtWidgets.QMainWindow):
         """Listen at `hz`. Retunes the hardware when needed (live source only)."""
         if self.engine.adsb is not None and abs(hz - ADSB_FREQ) > 1:
             self.stop_adsb()
+        if self.engine.ais is not None:
+            self.stop_ais()
+        if self.engine.scanner is not None:
+            self.stop_scan()
         src = self.engine.source
         self.engine.set_listen_freq(hz)
         if src is not None and src.can_tune:
@@ -569,8 +613,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self.aircraft.set_running(True)
             self.start_adsb()
             return
+        if p.mode == "AIS":
+            self.start_ais()
+            return
         if self.engine.adsb is not None:
             self.stop_adsb()
+        if self.engine.ais is not None:
+            self.stop_ais()
+        if self.engine.scanner is not None:
+            self.stop_scan()
         src = self.engine.source
         if isinstance(src, FileSource):
             if abs(p.freq - src.center_freq) >= src.sample_rate / 2:
@@ -589,7 +640,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     i = self.bw_combo.count() - 1
                 self.bw_combo.setCurrentIndex(i)
                 self.on_bw(i)
-        self.tabs.setCurrentWidget(self.view)
+            self.decoders.set_mode(p.mode)
+            self.decoders.set_selection(auto_decoders(p.mode, p.dec))
+        if self.tabs.currentWidget() not in (self.view, self.decoders):
+            self.tabs.setCurrentWidget(self.view)
         self.freq_box.blockSignals(True)
         self.freq_box.setValue(p.freq / 1e6)
         self.freq_box.blockSignals(False)
@@ -659,6 +713,163 @@ class MainWindow(QtWidgets.QMainWindow):
         self.engine.listening = self.speed_combo.currentData() == 1.0
         self.aircraft.set_running(False)
 
+    # ---- AIS (ships) -----------------------------------------------------------
+    def start_ais(self):
+        self.tabs.setCurrentWidget(self.aircraft)
+        if self.engine.adsb is not None:
+            self.stop_adsb()
+        if self.engine.scanner is not None:
+            self.stop_scan()
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            if not AisReceiver.supported(src.sample_rate, src.center_freq):
+                QtWidgets.QMessageBox.warning(
+                    self, "AIS", "This recording doesn't include both AIS channels (161.975 and 162.025 MHz). "
+                    "Close it to use the HackRF.")
+                self.aircraft.set_ais_running(False)
+                return
+        else:
+            self.rate_combo.blockSignals(True)
+            self.rate_combo.setCurrentIndex(self.rate_combo.findData(AIS_RATE))
+            self.rate_combo.blockSignals(False)
+            self.engine.listen_freq = 162.0e6
+            if src is None:
+                self.start_btn.setChecked(True)
+                src = self.engine.source
+                if src is None:
+                    self.aircraft.set_ais_running(False)
+                    return
+            if src.sample_rate != AIS_RATE and src.can_set_rate:
+                self.engine.set_sample_rate(AIS_RATE)
+                src.sample_rate = AIS_RATE
+            self.engine.set_center_freq(AIS_CENTER)
+            src.center_freq = AIS_CENTER
+            if isinstance(src, HackRFSource):
+                self.lna[1].setValue(32 // 8)
+                self.vga[1].setValue(30 // 2)
+        self.engine.listen_freq = 162.0e6
+        self.freq_box.blockSignals(True)
+        self.freq_box.setValue(162.0)
+        self.freq_box.blockSignals(False)
+        self.engine.listening = False
+        self.audio.clear()
+        self.engine.ais = AisReceiver(self.engine.decoders.ais, self.engine.decoders.emit)
+        self.aircraft.set_ais_running(True)
+        self._sync_view()
+        self.status("AIS receiver running on 161.975 and 162.025 MHz. Ships near the coast or big lakes "
+                    "and rivers show up within a few minutes.")
+
+    def stop_ais(self):
+        self.engine.ais = None
+        self.engine.listening = self.speed_combo.currentData() == 1.0
+        self.aircraft.set_ais_running(False)
+
+    # ---- scanner ---------------------------------------------------------------
+    def start_scan(self, sc: Scanner):
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            QtWidgets.QMessageBox.information(self, "Scanner", "Close the recording to scan with the HackRF.")
+            self.scanner_view.set_running(None)
+            return
+        if self.engine.adsb is not None:
+            self.stop_adsb()
+        if self.engine.ais is not None:
+            self.stop_ais()
+        if src is None:
+            self.start_btn.setChecked(True)
+            if self.engine.source is None:
+                self.scanner_view.set_running(None)
+                return
+        self.engine.listening = True
+        self._scan_current = None
+        self.engine.scanner = sc
+        self.scanner_view.set_running(sc)
+        self.status(f"Scanning {sc.label}")
+
+    def stop_scan(self):
+        self.engine.scanner = None
+        self._scan_current = None
+        self.scanner_view.set_running(None)
+
+    def on_scan_group(self, group: str):
+        self.scanner_view.select(group)
+        self.tabs.setCurrentWidget(self.scanner_view)
+        self.scanner_view.run_btn.setChecked(True)
+
+    def on_scan_preset(self, p: Preset):
+        self.scanner_view.select(None, p.freq, p.to, p.step, p.mode)
+        self.tabs.setCurrentWidget(self.scanner_view)
+        self.scanner_view.run_btn.setChecked(True)
+
+    def on_scan_hit_tune(self, c: Channel):
+        self.stop_scan()
+        self.on_preset(Preset(c.freq, c.mode, c.name))
+
+    def _follow_scanner(self):
+        """Show the channel the scanner stopped on in the controls."""
+        sc = self.engine.scanner
+        cur = sc.current if sc else None
+        if cur is self._scan_current:
+            return
+        self._scan_current = cur
+        if cur is None:
+            return
+        self.freq_box.blockSignals(True)
+        self.freq_box.setValue(cur.freq / 1e6)
+        self.freq_box.blockSignals(False)
+        if self.mode_combo.currentText() != cur.mode:
+            self.mode_combo.blockSignals(True)
+            self.mode_combo.setCurrentText(cur.mode)
+            self.mode_combo.blockSignals(False)
+            self.bw_combo.clear()
+            _, _default, options = MODES[cur.mode]
+            for bw in options:
+                self.bw_combo.addItem(fmt_bw(bw), bw)
+            i = self.bw_combo.findData(cur.bw)
+            if i < 0:
+                self.bw_combo.addItem(fmt_bw(cur.bw), cur.bw)
+                i = self.bw_combo.count() - 1
+            self.bw_combo.setCurrentIndex(i)
+            self.decoders.set_mode(cur.mode)
+            self.decoders.set_selection(auto_decoders(cur.mode))
+        self._sync_view()
+
+    # ---- recording from the frequency list ------------------------------------------
+    def on_record_preset(self, p: Preset, kind: str):
+        self.on_preset(p)
+        if self.engine.source is None:
+            self.start_btn.setChecked(True)
+        if self.engine.source is None:
+            return
+        btn = self.rec_wav_btn if kind == "audio" else self.rec_iq_btn
+        if not btn.isChecked():
+            btn.setChecked(True)
+
+    # ---- band survey -----------------------------------------------------------------
+    def on_survey_range(self, lo: float, hi: float):
+        self.survey.set_range(int(lo // 1e6), int(-(-hi // 1e6)))
+        self.tabs.setCurrentWidget(self.survey)
+        self.status("Press ▶ Start survey to sweep this range (the radio view pauses while it runs).")
+
+    def on_survey_needs_device(self):
+        self.survey.simulate = self.src_combo.currentIndex() == 1
+        if self.engine.source is not None and not isinstance(self.engine.source, FileSource):
+            self.start_btn.setChecked(False)
+
+    def on_survey_tune(self, hz: float):
+        near = find_nearest(self.presets.all_presets(), hz, 150e3)
+        if near is None:
+            f, mode = guess_listen(hz)
+            p = Preset(f, mode, f"{f / 1e6:.4f} MHz")
+        else:
+            p = near
+        self.tabs.setCurrentWidget(self.view)
+        if self.engine.source is None:
+            self.on_preset(p)
+            self.start_btn.setChecked(True)
+        else:
+            self.on_preset(p)
+
     def on_rate(self, _i):
         if self.engine.source is not None and self.engine.source.can_set_rate:
             if isinstance(self.engine.source, SimulatedSource):
@@ -675,6 +886,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.bw_combo.addItem(fmt_bw(bw), bw)
         self.bw_combo.setCurrentIndex(options.index(default))
         self.engine.set_mode(mode, default)
+        self.decoders.set_mode(mode)
+        self.decoders.set_selection(auto_decoders(mode))
         self._sync_view()
 
     def on_bw(self, _i):
@@ -847,14 +1060,31 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Radio stopped", msg)
             return
         self._ticks += 1
-        if self._ticks % 15 == 0 and (e.adsb is not None or self.tabs.currentWidget() is self.aircraft):
+        if self._ticks % 15 == 0 and (e.adsb is not None or e.ais is not None
+                                      or self.tabs.currentWidget() is self.aircraft):
             stats = ""
             if e.adsb is not None and e.adsb.demod is not None:
                 d = e.adsb.demod
-                stats = f"| {d.messages} msgs decoded"
+                stats = f"| {d.messages} ADS-B msgs"
                 if not e.adsb.rate_ok:
                     stats = "| not tuned to 1090 MHz"
+            if e.ais is not None:
+                stats += f" | {e.decoders.ais.total_msgs} AIS msgs"
             self.aircraft.refresh(stats)
+        events = e.decoders.take_events()
+        if events:
+            if self.decoders.add_events(events):
+                self.status("Weather alert received: see the Decoders tab", 15000)
+                i = self.tabs.indexOf(self.decoders)
+                self.tabs.tabBar().setTabTextColor(i, QtGui.QColor("#ff8a80"))
+        if self._ticks % 10 == 0:
+            self.decoders.show_state(dict(e.decoders.state))
+        if self.tabs.currentWidget() is self.decoders:
+            self.tabs.tabBar().setTabTextColor(self.tabs.indexOf(self.decoders), QtGui.QColor())
+        if e.scanner is not None:
+            self._follow_scanner()
+            if self._ticks % 5 == 0:
+                self.scanner_view.refresh()
         if e.source is None:
             return
         spectra = e.take_spectra()
@@ -880,6 +1110,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.pause_btn.setChecked(True)
 
     def closeEvent(self, ev):
+        self.survey.stop()
         self._save_settings()
         self._stop_recordings()
         self.engine.shutdown()
@@ -892,6 +1123,8 @@ def main():
         QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName("HackRF Studio")
+    if os.path.isfile(ICON):
+        app.setWindowIcon(QtGui.QIcon(ICON))
     app.setStyle("Fusion")
     pal = QtGui.QPalette()
     dark, base, text = QtGui.QColor(37, 37, 38), QtGui.QColor(25, 25, 26), QtGui.QColor(220, 220, 220)

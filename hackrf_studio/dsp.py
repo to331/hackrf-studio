@@ -194,7 +194,10 @@ MODES = {
     "AM": (50_000, 10_000, [5_000, 8_000, 10_000, 15_000]),
     "USB": (50_000, 3_000, [2_400, 3_000]),
     "LSB": (50_000, 3_000, [2_400, 3_000]),
+    "CW": (50_000, 500, [250, 500, 1_000]),
 }
+
+CW_PITCH = 700.0   # Hz: a CW carrier at the tuned frequency is heard as this tone
 
 
 class Demodulator:
@@ -206,22 +209,33 @@ class Demodulator:
         self.mode = mode
         self.deemph_tau = deemph_tau
         self.bandwidth = bandwidth or MODES[mode][1]
+        self.offset = float(offset_hz)
         self.mixer = Mixer(fs, offset_hz)
         self._build()
         self.squelch_db = -200.0
         self.level_db = -200.0
         self._agc = 1.0
+        self.audio_gain = 1.0                  # AGC gain applied to the last block (decoders undo it)
+        self.mpx: np.ndarray | None = None     # last FM discriminator output (decoders tap this)
 
     def _build(self):
         target = MODES[self.mode][0]
         bw = self.bandwidth
-        ssb = self.mode in ("USB", "LSB")
+        ssb = self.mode in ("USB", "LSB", "CW")
+        cw = self.mode == "CW"
+        self.bfo = CW_PITCH if cw else 0.0
+        self.mixer.set_offset(self.offset - self.bfo)
         # SSB: keep both sidebands here, then shift the wanted one to 0 Hz
-        # and low-pass it to select it.
-        self.chain = DecimationChain(self.fs, target, 2 * bw if ssb else bw)
+        # and low-pass it to select it. CW is the same with a narrow filter
+        # centred on the pitch tone.
+        chan = 2 * (CW_PITCH + bw) if cw else (2 * bw if ssb else bw)
+        self.chain = DecimationChain(self.fs, target, chan)
         self.if_rate = self.chain.out_rate
         if ssb:
-            shift = bw / 2.0 if self.mode == "USB" else -bw / 2.0
+            if cw:
+                shift = CW_PITCH
+            else:
+                shift = bw / 2.0 if self.mode == "USB" else -bw / 2.0
             self.ssb_down = Mixer(self.if_rate, shift)   # sideband -> centred on 0 Hz
             self.ssb_up = Mixer(self.if_rate, -shift)    # and back after filtering
             ssb_lp = lowpass_taps(bw / 2.0 / self.if_rate, 0.15 * bw / self.if_rate)
@@ -232,7 +246,7 @@ class Demodulator:
         # post-demod audio low-pass before resampling to 48 kHz
         audio_bw = {"WFM": 15_000, "NFM": min(self.bandwidth / 2, 5_000),
                     "AM": min(self.bandwidth / 2, 7_500), "USB": self.bandwidth,
-                    "LSB": self.bandwidth}[self.mode]
+                    "LSB": self.bandwidth, "CW": CW_PITCH + self.bandwidth}[self.mode]
         audio_bw = min(audio_bw, 0.45 * AUDIO_RATE, 0.45 * self.if_rate)
         b = signal.firwin(63, audio_bw / (self.if_rate / 2))
         self.audio_lp = IIR(b, [1.0])
@@ -240,7 +254,8 @@ class Demodulator:
 
     # -- parameters -------------------------------------------------------
     def set_offset(self, offset_hz: float) -> None:
-        self.mixer.set_offset(offset_hz)
+        self.offset = float(offset_hz)
+        self.mixer.set_offset(offset_hz - self.bfo)
 
     def set_mode(self, mode: str, bandwidth: float | None = None) -> None:
         self.mode = mode
@@ -266,6 +281,7 @@ class Demodulator:
             # scale so that peak deviation -> ~1.0
             dev = 75_000.0 if self.mode == "WFM" else max(self.bandwidth / 4.0, 2_500.0)
             a *= self.if_rate / (2.0 * math.pi * dev)
+            self.mpx = a
             if self.deemph is not None:
                 a = self.deemph.process(a)
             a = self.dcb.process(a)
@@ -287,6 +303,7 @@ class Demodulator:
         target = 0.5 / peak
         # fast attack, slow decay
         self._agc = target if target < self._agc else self._agc + 0.05 * (target - self._agc)
+        self.audio_gain = self._agc
         return a * self._agc
 
 
