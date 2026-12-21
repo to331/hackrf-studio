@@ -53,7 +53,7 @@ def _self_test(out_path: str) -> int:
     def soapy():
         import SoapySDR
         mods = SoapySDR.listModules()
-        hack = [m for m in mods if "hackrf" in m.lower()]
+        hack = [m for m in mods if "hackrf" in os.path.basename(m).lower()]
         if not hack:
             raise RuntimeError(f"HackRF module not found in {mods}")
         err = SoapySDR.loadModule(hack[0])
