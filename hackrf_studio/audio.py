@@ -35,7 +35,15 @@ class AudioOutput:
     def available(self) -> bool:
         return self._stream is not None
 
+    tap = None      # optional callable(audio, rate): the phone remote's audio (webremote.py)
+
     def write(self, audio: np.ndarray) -> None:
+        tap = self.tap
+        if tap is not None and audio.size:
+            try:
+                tap(audio, self.rate)
+            except Exception:
+                pass
         if not self.available or audio.size == 0:
             return
         with self._lock:

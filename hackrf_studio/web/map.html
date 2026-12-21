@@ -25,6 +25,8 @@
           box-shadow: 0 0 3px #000; }
   .me { width: 14px; height: 14px; border-radius: 7px; background: #29b6f6; border: 3px solid #fff;
         box-shadow: 0 0 6px #29b6f6; }
+  .sonde { font-size: 20px; text-shadow: 0 0 3px #000; }
+  .acars { width: 12px; height: 12px; border-radius: 2px; background: #ffee58; border: 2px solid #111; }
   .legend { background: rgba(20,20,22,.8); color: #ddd; font: 11px sans-serif; padding: 4px 8px; border-radius: 4px; }
   .legend .bar { width: 160px; height: 10px; margin: 3px 0;
                  background: linear-gradient(to right, #2c7bb6, #abd9e9, #ffffbf, #fdae61, #d7191c); }
@@ -54,10 +56,13 @@ const aprsLayer = L.layerGroup().addTo(map);
 const droneLayer = L.layerGroup().addTo(map);
 const meshLayer = L.layerGroup().addTo(map);
 const heatLayer = L.layerGroup().addTo(map);
+const sondeLayer = L.layerGroup().addTo(map);
+const acarsLayer = L.layerGroup().addTo(map);
 L.control.layers({ 'Dark': dark, 'Streets': streets, 'Satellite': satellite, 'OpenStreetMap': osm },
                  { 'Aircraft': aircraftLayer, 'Ships (AIS)': shipLayer, 'APRS stations': aprsLayer,
                    'Drones (Remote ID)': droneLayer, 'Meshtastic nodes (LoRa)': meshLayer,
-                   'Signal heat map': heatLayer }).addTo(map);
+                   'Signal heat map': heatLayer,
+                   'Weather balloons': sondeLayer, 'ACARS positions': acarsLayer }).addTo(map);
 L.control.scale({ imperial: true, metric: true }).addTo(map);
 
 // names and comments come off the air: never insert them as HTML
@@ -375,6 +380,55 @@ function updateMesh(list) {
     if (!seen.has(k)) { meshLayer.removeLayer(meshNodes[k]); delete meshNodes[k]; }
   }
   fitOnce(list);
+}
+
+// ---- weather balloons ---------------------------------------------------------
+const sondes = {};
+function updateSondes(list) {
+  const seen = new Set();
+  for (const s of list) {
+    seen.add(s.id);
+    let m = sondes[s.id];
+    if (!m) {
+      m = { marker: L.marker([s.lat, s.lon], { icon: L.divIcon({ html: '<div class="sonde">🎈</div>', className: '',
+              iconSize: [22, 22], iconAnchor: [11, 18] }) }).addTo(sondeLayer),
+            trail: L.polyline([], { color: '#ef5350', weight: 2 }).addTo(sondeLayer),
+            land: null, link: null };
+      m.marker.bindTooltip('', { className: 'lbl', direction: 'right', offset: [10, 0], permanent: true });
+      sondes[s.id] = m;
+    }
+    m.marker.setLatLng([s.lat, s.lon]);
+    const alt = s.alt != null ? Math.round(s.alt) + ' m' : '';
+    m.marker.setTooltipContent(`${esc(s.serial)}<br>${alt} ${esc(s.state || '')}`);
+    m.trail.setLatLngs(s.track || []);
+    if (s.landing) {
+      const ll = [s.landing.lat != null ? s.landing.lat : s.landing[0], s.landing.lon != null ? s.landing.lon : s.landing[1]];
+      if (!m.land) {
+        m.land = L.circleMarker(ll, { radius: 7, color: '#ef5350', dashArray: '3', fillOpacity: .2 }).addTo(sondeLayer);
+        m.link = L.polyline([], { color: '#ef5350', weight: 1, dashArray: '4 4' }).addTo(sondeLayer);
+      }
+      m.land.setLatLng(ll).bindTooltip(`Predicted landing (${esc(s.landing_kind || '')})`);
+      m.link.setLatLngs([[s.lat, s.lon], ll]);
+    }
+  }
+  for (const k of Object.keys(sondes)) {
+    if (!seen.has(k)) {
+      const m = sondes[k];
+      [m.marker, m.trail, m.land, m.link].forEach(x => x && sondeLayer.removeLayer(x));
+      delete sondes[k];
+    }
+  }
+}
+
+// ---- ACARS positions ------------------------------------------------------------
+function updateAcars(list) {
+  acarsLayer.clearLayers();
+  for (const a of list) {
+    const alt = a.alt != null ? ` ${a.alt} ft` : '';
+    L.marker([a.lat, a.lon], { icon: L.divIcon({ html: '<div class="acars"></div>', className: '',
+      iconSize: [12, 12], iconAnchor: [6, 6] }) })
+      .bindTooltip(`ACARS ${esc(a.flight || '')} ${esc(a.registration || '')}${alt}`).addTo(acarsLayer);
+  }
 }
 
 // ---- signal strength heat map -------------------------------------------------

@@ -77,7 +77,11 @@ def _install_soapy_log(S) -> None:
         pass   # older bindings: keep SoapySDR's default console log
 
 
-class HackRFSource(IQSource):
+class SoapySource(IQSource):
+    """Any SoapySDR radio (HackRF, RTL-SDR, Airspy, SDRplay, LimeSDR, Pluto...).
+
+    The app's gain controls are the HackRF's (LNA 0-40, VGA 0-62, AMP 0/14 dB). Radios with other
+    gain stages get the same overall setting as a fraction of their own gain range."""
     name = "HackRF One"
     # Driver-side buffering: 64 x 256 KB = 16 MB, about 0.4 s at 20 Msps (driver default:
     # 15 buffers, under 0.1 s), so a short hiccup on the PC doesn't drop samples.
@@ -86,7 +90,11 @@ class HackRFSource(IQSource):
     # HackRF gain stages as exposed by SoapyHackRF
     GAIN_RANGES = {"LNA": (0, 40, 8), "VGA": (0, 62, 2), "AMP": (0, 14, 14)}
 
-    def __init__(self, sample_rate=10e6, center_freq=100e6, serial: str | None = None):
+    def __init__(self, sample_rate=10e6, center_freq=100e6, serial: str | None = None,
+                 driver: str = "hackrf"):
+        from . import radios
+        self.profile = radios.BY_DRIVER.get(driver) or radios.RadioProfile(driver, driver, 1e6, 6e9, 10e6)
+        self.name = self.profile.name
         try:
             import SoapySDR  # noqa: F401
         except ImportError as e:  # pragma: no cover - depends on install
@@ -96,19 +104,34 @@ class HackRFSource(IQSource):
             ) from e
         self._soapy = SoapySDR
         _install_soapy_log(SoapySDR)
-        args = {"driver": "hackrf"}
+        args = {"driver": driver}
         if serial:
             args["serial"] = serial
-        found = SoapySDR.Device.enumerate(args)
+        try:
+            found = SoapySDR.Device.enumerate(args)
+        except Exception:  # noqa: BLE001 - a broken driver module shouldn't crash the app
+            found = []
         if len(found) == 0:
-            raise SourceError(
-                "No HackRF found. Check the USB cable, and on Windows install the "
-                "WinUSB driver with Zadig (see README)."
-            )
+            raise SourceError(f"No {self.profile.name} found. {self.profile.note}".strip())
         # Open with the enumerated kwargs: some SoapySDR builds (e.g. conda-forge
         # 0.8 on Windows) reject a plain Python dict here ("make() no match").
-        self.dev = SoapySDR.Device(found[0])
+        try:
+            self.dev = SoapySDR.Device(found[0])
+        except Exception as e:  # noqa: BLE001
+            raise SourceError(f"Found a {self.profile.name} but couldn't open it ({e}). "
+                              "Is another program using it?") from e
         self.sample_rate = float(sample_rate)
+        self._gain_range = None
+        if not self.profile.native_gains:
+            try:
+                self.dev.setGainMode(SoapySDR.SOAPY_SDR_RX, 0, False)   # manual gain (AGC off)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                r = self.dev.getGainRange(SoapySDR.SOAPY_SDR_RX, 0)
+                self._gain_range = (float(r.minimum()), float(r.maximum()))
+            except Exception:  # noqa: BLE001
+                self._gain_range = (0.0, 40.0)
         self.center_freq = float(center_freq)
         self.stream = None
         self.overflows = 0
@@ -121,13 +144,13 @@ class HackRFSource(IQSource):
         self._buf = np.zeros(1 << 18, np.complex64)
 
     @staticmethod
-    def list_devices() -> list[str]:
+    def list_devices(driver: str = "hackrf") -> list[str]:
         try:
             import SoapySDR
         except ImportError:
             return []
         out = []
-        for d in SoapySDR.Device.enumerate("driver=hackrf"):
+        for d in SoapySDR.Device.enumerate(f"driver={driver}"):
             keys = list(d.keys())
             out.append(str(d["serial"]) if "serial" in keys else "hackrf")
         return out
@@ -136,15 +159,23 @@ class HackRFSource(IQSource):
         S = self._soapy
         self.dev.setSampleRate(S.SOAPY_SDR_RX, 0, self.sample_rate)
         # Let the driver pick the matching baseband filter (~0.75 * rate)
-        bw = self.dev.listBandwidths(S.SOAPY_SDR_RX, 0)
+        try:
+            bw = self.dev.listBandwidths(S.SOAPY_SDR_RX, 0)
+        except Exception:  # noqa: BLE001
+            bw = []
         target = self.bb_override or 0.75 * self.sample_rate
         if bw:
             best = min(bw, key=lambda b: (abs(b - target), -b))
-            self.dev.setBandwidth(S.SOAPY_SDR_RX, 0, best)
+            try:
+                self.dev.setBandwidth(S.SOAPY_SDR_RX, 0, best)
+            except Exception:  # noqa: BLE001
+                pass
 
     def start(self):
         S = self._soapy
         try:
+            if self.profile.driver != "hackrf":
+                raise ValueError
             self.stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32, [0],
                                                {"buffers": str(self.STREAM_BUFFERS)})
         except Exception:
@@ -191,7 +222,7 @@ class HackRFSource(IQSource):
                 continue
             elif sr.ret == self._soapy.SOAPY_SDR_TIMEOUT:
                 if time.monotonic() > deadline:
-                    raise SourceError("HackRF stopped sending samples (timeout).")
+                    raise SourceError(f"The {self.name} stopped sending samples (timeout).")
             else:
                 raise SourceError(f"readStream error {sr.ret}")
         return out
@@ -226,7 +257,23 @@ class HackRFSource(IQSource):
 
     def set_gain(self, name: str, value: float) -> None:
         self.gains[name] = value
-        self.dev.setGain(self._soapy.SOAPY_SDR_RX, 0, name, float(value))
+        if self.profile.native_gains:
+            self.dev.setGain(self._soapy.SOAPY_SDR_RX, 0, name, float(value))
+            return
+        from .radios import gain_fraction
+        lo, hi = self._gain_range or (0.0, 40.0)
+        g = lo + gain_fraction(self.gains.get("LNA", 0), self.gains.get("VGA", 0), self.gains.get("AMP", 0)) * (hi - lo)
+        try:
+            self.dev.setGain(self._soapy.SOAPY_SDR_RX, 0, float(g))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class HackRFSource(SoapySource):
+    """The HackRF One (the app's main radio)."""
+
+    def __init__(self, sample_rate=10e6, center_freq=100e6, serial: str | None = None):
+        super().__init__(sample_rate, center_freq, serial, driver="hackrf")
 
 
 # --------------------------------------------------------------------------
@@ -534,6 +581,9 @@ class SimulatedSource(IQSource):
     # ---- weather satellite and LoRa ------------------------------------------------
     LRPT_FREQ = 137.1e6
     MESH_FREQ = 906.875e6
+    ISM_FREQ = 433.92e6
+    SONDE_FREQ = 404.8e6
+    ACARS_FREQ = 131.55e6
     _LRPT: dict = {}
 
     def _lrpt_loop(self, fs: float):
@@ -584,7 +634,40 @@ class SimulatedSource(IQSource):
                 x = self._add_bursts(x, t, n, fs, "mesh", self.MESH_FREQ, 4.0, 1.0, self._mesh_packet, -50)
             except Exception:
                 pass
+        for key, f, period, phase, make, amp in (
+                ("ism", self.ISM_FREQ, 3.0, 0.7, self._ism_burst, -45),
+                ("sonde", self.SONDE_FREQ, 1.0, 0.1, self._sonde_burst, -65),
+                ("acars", self.ACARS_FREQ, 5.0, 2.2, self._acars_burst, -40)):
+            if self._in_band(f, fs):
+                try:
+                    x = self._add_bursts(x, t, n, fs, key, f, period, phase, make, amp, cache=key == "ism")
+                except Exception:
+                    pass
         return x
+
+    def _ism_burst(self, fs_: float, k: int):
+        from .decoders import ism
+        return ism.demo_burst(fs_, k)
+
+    def _sonde_burst(self, fs_: float, k: int):
+        """One RS41 frame of a balloon launched 20 minutes before the simulator started."""
+        from .decoders import sonde
+        from .decoders import sonde_rs41 as R41
+        if not hasattr(self, "_sonde_cal"):
+            self._sonde_cal = R41.sim_calibration()
+        lat0, lon0 = self.adsb_home
+        tf = 1200.0 + k
+        st = sonde.sim_flight(tf, lat0=lat0 + 0.05, lon0=lon0 - 0.1)
+        temp = 15.0 - 6.5 * min(st["alt"], 11000.0) / 1000.0
+        fr = R41.build_frame("S3120456", int(tf) + 1, st["lat"], st["lon"], st["alt"], st["ve"], st["vn"],
+                             st["vu"], temp=temp, rh=40.0, cal=self._sonde_cal, gps_time=time.time(),
+                             descending=st["vu"] < 0)
+        return sonde.rs41_modulate([fr], fs_, 0.0, start_s=0.0, total_s=0.85)
+
+    def _acars_burst(self, fs_: float, k: int):
+        from .decoders import acars
+        msgs = acars.example_messages()
+        return acars.acars_modulate([msgs[k % len(msgs)]], fs_, 0.0)
 
     # ---- decoder test signals ----------------------------------------------------
     def _in_band(self, f_abs: float, fs: float) -> bool:

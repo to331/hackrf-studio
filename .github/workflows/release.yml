@@ -43,6 +43,11 @@ jobs:
           python tests/test_lora.py
           python tests/test_alerts.py
           python tests/test_v05.py
+          python tests/test_ism.py
+          python tests/test_sonde.py
+          python tests/test_acars.py
+          python tests/test_webremote.py
+          python tests/test_v06.py
 
       - name: Check tag matches app version
         if: github.event_name == 'release'

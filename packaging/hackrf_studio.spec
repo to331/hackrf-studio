@@ -23,7 +23,12 @@ for mod_dir in glob.glob(os.path.join(lib_dir, "SoapySDR", "modules*")):
             binaries.append((f, os.path.join("lib", "SoapySDR", os.path.basename(mod_dir))))
 # Libraries the HackRF module needs (PyInstaller also follows DLL imports).
 for pattern in ("SoapySDR*.dll", "hackrf*.dll", "libusb-1.0*.dll", "libwinpthread*.dll", "pthread*.dll",
-                "fftw3*.dll", "libfftw3*.dll"):
+                "fftw3*.dll", "libfftw3*.dll",
+                # other radios' driver libraries (0.6)
+                "rtlsdr*.dll", "librtlsdr*.dll", "airspy*.dll", "libairspy*.dll", "airspyhf*.dll",
+                "libairspyhf*.dll", "LimeSuite*.dll", "libLimeSuite*.dll", "libiio*.dll", "iio*.dll",
+                "libad9361*.dll", "ad9361*.dll", "bladeRF*.dll", "libbladeRF*.dll", "libxml2*.dll",
+                "libserialport*.dll", "zlib*.dll", "libiconv*.dll", "charset*.dll"):
     for f in glob.glob(os.path.join(lib_bin, pattern)):
         binaries.append((f, "."))
 # hackrf_info.exe is handy for checking the radio on a new PC.
@@ -57,7 +62,13 @@ a = Analysis(
                    "hackrf_studio.decoders.meshtastic", "hackrf_studio.weather_view", "hackrf_studio.satpass",
                    "hackrf_studio.lora_view", "hackrf_studio.alerts", "hackrf_studio.alerts_view",
                    "hackrf_studio.recordings_view", "hackrf_studio.gps", "hackrf_studio.heatmap",
-                   "sgp4.api", "sgp4.model", "serial", "serial.tools.list_ports", "PySide6.QtPositioning"],
+                   "sgp4.api", "sgp4.model", "serial", "serial.tools.list_ports", "PySide6.QtPositioning",
+                   "hackrf_studio.radios", "hackrf_studio.decoders.ism", "hackrf_studio.decoders.ism_proto",
+                   "hackrf_studio.decoders.ism_tx", "hackrf_studio.sensors_view", "hackrf_studio.decoders.sonde",
+                   "hackrf_studio.decoders.sonde_fec", "hackrf_studio.decoders.sonde_rs41",
+                   "hackrf_studio.decoders.sonde_lms6", "hackrf_studio.sonde_view", "hackrf_studio.decoders.acars",
+                   "hackrf_studio.decoders.acars_labels", "hackrf_studio.acars_view", "hackrf_studio.webremote",
+                   "hackrf_studio.remote_view"],
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )

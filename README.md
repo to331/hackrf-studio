@@ -13,6 +13,11 @@ A receive-only desktop app for the **HackRF One** on Windows (also runs on macOS
 - **640 built-in frequencies** in 18 groups (FM, airband, NOAA weather, marine, FRS/GMRS, MURS, CB, ham VHF/UHF and HF, satellites, public-safety interop, rail, IoT, TV, Wi-Fi, drones and FPV, cellular…), searchable, with right-click actions, plus your own list (import/export Excel or CSV)
 - **Record** raw IQ (SigMF, 8-bit or float) and demodulated audio (WAV)
 - **Play back** recordings (SigMF or `hackrf_transfer` `.cs8` files) with seek, loop and speed, then listen, re-tune or decode ADS-B from them
+- **Sensors** on 433, 915 and 315 MHz: weather stations, thermometers, rain and wind gauges, car tire-pressure (TPMS) sensors and more
+- **Weather balloons** (radiosondes, 400–406 and 1680 MHz): position, height, temperature, track and predicted landing on the map
+- **ACARS** aircraft text messages (129–137 MHz), with positions on the map
+- **Phone remote**: use the app from your phone's browser on the same Wi-Fi (spectrum, tuning, audio, map), PIN-protected
+- **Other radios**: RTL-SDR, Airspy R2/Mini and HF+, SDRplay, LimeSDR, ADALM-Pluto and bladeRF work too; tabs a radio can't handle are greyed out
 - **Simulator** source so you can try everything without the radio plugged in
 
 The app never transmits.
@@ -91,6 +96,16 @@ python -m hackrf_studio          # add --sim to start in the simulator
 **📡 LoRa / Meshtastic tab**: listens on the US 915 MHz band. Tick the Meshtastic presets to hear (*LongFast* on 906.875 MHz is the default network) or set any other LoRa channel. You get the public channel's chat, a node list (names, hardware, battery, SNR, hops) and a packet log; nodes that send their position appear on the map. Only the public default channel is readable: private channels and direct messages stay encrypted (you can enter your own channel's key). Other LoRa traffic, e.g. LoRaWAN sensors, shows as raw frames with their address and counter.
 
 **🔔 Alerts tab**: get told (Windows pop-up and sound) when a drone appears or comes within a set distance, a plane on your watchlist (callsign or ICAO code, `*` wildcards) is heard, a plane squawks 7500/7600/7700, a plane flies low nearby, a watched ship shows up, or FPV auto-scan finds video. Alerts come from the receivers that are running; double-click one to see it on the map.
+
+**🌡 Sensors tab**: listens on 433.92 MHz (or 915 / 315 MHz) and lists every sensor it hears: weather stations, thermometers, rain and wind gauges, pool and soil sensors, car tire-pressure (TPMS) sensors, with their readings, battery and a log. Most send every 15–60 seconds. *Show unknown signals* also lists bursts it can't name. Save the list or the log as CSV.
+
+**🎈 Weather balloons tab**: the National Weather Service launches radiosondes twice a day (about 5–6 AM and 5–6 PM Central). *Search 400–406 MHz* finds them by themselves (Vaisala RS41 and Lockheed LMS6), or type a frequency; 1680 MHz finds the older LMS6/MK2A type. You get serial number, height, climb rate, temperature, humidity and the track on the map, plus a predicted landing spot while it comes down. Needs 8 Msps for the whole 400 MHz band; smaller radios search 402–404 MHz.
+
+**✉ ACARS tab**: short text messages between airliners and their airlines on 129–137 MHz (the four busiest US channels by default, or all of them at 10 Msps): flight, registration, message type and text, with positions shown on the map when a message includes one. Save the log as text or CSV.
+
+**📱 Phone remote tab**: **Turn on remote access** and open the address it shows on your phone (same Wi-Fi). You get the spectrum, tuning, presets, receivers on/off, gains and the live map, and *Listen* plays the audio on the phone. A PIN keeps others out; untick *Allow control* to let the phone only watch. Windows may ask once to allow the app through the firewall (choose *Private networks*).
+
+**Other radios**: pick yours under *Device*. The drivers for RTL-SDR, Airspy, Airspy HF+, LimeSDR, ADALM-Pluto and bladeRF come with the app (on Windows the RTL-SDR and Airspy still need the WinUSB driver from Zadig, like the HackRF). SDRplay radios need SDRplay's own API installed first (free from sdrplay.com; its licence doesn't let us bundle it) and the SoapySDRPlay3 module. Each radio offers only the sample rates it supports; tabs it can't use at all (e.g. FPV video and Remote ID on an RTL-SDR) are greyed out, and modes that need more than it can do say so when you start them. The gain sliders set the radio's overall gain.
 
 **🎞 Recordings tab**: everything in the recordings folder (IQ, audio, video, snapshots, weather pictures, logs) with frequency, date, length and size. Double-click an IQ recording to play it back in the app; other files open in their usual program. Rename, delete (to the Recycle Bin) and show in folder from the buttons or the right-click menu.
 

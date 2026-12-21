@@ -113,6 +113,33 @@ def _self_test(out_path: str) -> int:
             gps = "no pyserial"
         return f"weather satellites, LoRa/Meshtastic, GPS ({gps}), heat map"
 
+    def radios():
+        import SoapySDR
+        mods = " ".join(SoapySDR.listModules()).lower()
+        want = {"rtlsdr": "RTL-SDR", "airspysupport": "Airspy", "airspyhf": "Airspy HF+", "lms7": "LimeSDR",
+                "plutosdr": "Pluto", "bladerf": "bladeRF"}
+        have = [name for key, name in want.items() if key in mods]
+        missing = [name for key, name in want.items() if key not in mods]
+        for drv in ("rtlsdr", "airspy", "plutosdr"):
+            SoapySDR.Device.enumerate(f"driver={drv}")   # no device needed, must not raise
+        if missing:
+            raise RuntimeError(f"have {have}, missing {missing}")
+        return ", ".join(have)
+
+    def v06():
+        from hackrf_studio import radios as R, webremote
+        from hackrf_studio.decoders import acars, ism, sonde
+        assert ism.demo_burst(1e6, 0).size > 0
+        c, fs, ch = sonde.plan_tuning([{"type": "search", "band": "400"}])
+        assert (c, fs) == (403e6, 8e6), (c, fs)
+        acars.AcarsTracker()
+        assert R.tab_reason(R.BY_DRIVER["rtlsdr"], "fpv")
+        base = os.path.dirname(webremote.__file__)
+        for f in ("remote.html", "remote.js", "remote.css", "remote_map.html", "remote_map.js"):
+            if not os.path.exists(os.path.join(base, "web", f)):
+                raise FileNotFoundError(f)
+        return "433/915 MHz sensors, weather balloons, ACARS, phone remote, other radios"
+
     def sweep():
         from hackrf_studio.survey import find_hackrf_sweep
         p = find_hackrf_sweep()
@@ -137,6 +164,8 @@ def _self_test(out_path: str) -> int:
     check("decoders", decoders)
     check("drones and FPV video", drones)
     check("0.5 features", v05)
+    check("other radios' drivers", radios, required=False)
+    check("0.6 features", v06)
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)

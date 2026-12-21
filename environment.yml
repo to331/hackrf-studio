@@ -10,6 +10,14 @@ dependencies:
   - soapysdr                 # SDR hardware abstraction + Python bindings
   - soapysdr-module-hackrf   # SoapySDR plugin for HackRF One
   - hackrf                   # libhackrf + hackrf_info / hackrf_sweep tools
+  # other radios (0.6): RTL-SDR, Airspy R2/Mini, Airspy HF+, LimeSDR, ADALM-Pluto, bladeRF
+  # (SDRplay needs SDRplay's own API, which can't be bundled; see README)
+  - soapysdr-module-rtlsdr
+  - soapysdr-module-airspy
+  - soapysdr-module-airspyhf
+  - soapysdr-module-lms7
+  - soapysdr-module-plutosdr
+  - soapysdr-module-bladerf
   - openpyxl                 # Excel import/export of the frequency list
   - pip
   - pip:

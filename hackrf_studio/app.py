@@ -10,7 +10,7 @@ import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import __version__, updater
+from . import __version__, radios, updater
 from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
@@ -30,7 +30,7 @@ from .recordings_view import RecordingsView
 from .rfmeter import ChannelPowerScan, PowerTrack
 from .scanner import Channel, Scanner
 from .scanner_view import ScannerView
-from .sources import (FileInfo, FileSource, HackRFSource, SimulatedSource, SourceError,
+from .sources import (FileInfo, FileSource, HackRFSource, SimulatedSource, SoapySource, SourceError,
                       guess_dtype, inspect_file)
 from .survey import guess_listen
 from .survey_view import SurveyView
@@ -156,6 +156,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_menu()
         self._build_status()
         self._load_settings()
+        self.src_combo.currentIndexChanged.connect(self.on_radio_changed)
 
         self._updateFound.connect(self._on_update_found)
         self._updateFailed.connect(self._on_update_failed)
@@ -184,7 +185,12 @@ class MainWindow(QtWidgets.QMainWindow):
         g = QtWidgets.QGroupBox("Source")
         f = QtWidgets.QFormLayout(g)
         self.src_combo = QtWidgets.QComboBox()
-        self.src_combo.addItems(["HackRF One", "Simulator (no hardware)"])
+        self.src_combo.addItem("HackRF One", "hackrf")
+        self.src_combo.addItem("Simulator (no hardware)", "sim")
+        for r in radios.RADIOS[1:]:
+            self.src_combo.addItem(r.name, r.driver)
+        self.src_combo.setToolTip("The radio to use. HackRF One does everything; other radios cover less,\n"
+                                  "so the tabs they can't use are greyed out.")
         f.addRow("Device", self.src_combo)
         self.rate_combo = QtWidgets.QComboBox()
         for r in SAMPLE_RATES:
@@ -475,6 +481,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return ("weather", {k: v for k, v in self._weather_sat.items() if not k.startswith("_")})
         if self._extra_kind == "lora":
             return ("lora", self.lora.selected_channels())
+        if self._extra_kind == "ism":
+            return ("ism", self.sensors.selected_frequency())
+        if self._extra_kind == "acars":
+            return ("acars", self.acars.selected_channels())
         if self._fpv_auto is not None:
             return ("fpv_auto",)
         if e.video is not None and self._video_hz is not None:
@@ -520,6 +530,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.start_weather(mode[1])
             elif kind == "lora":
                 self.start_lora(mode[1])
+            elif kind == "ism":
+                self.start_sensors(mode[1])
+            elif kind == "acars":
+                self.start_acars(mode[1])
             elif kind == "video":
                 self.start_video(mode[1])
             else:
@@ -692,6 +706,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if s.value("geometry"):
             self.restoreGeometry(s.value("geometry"))
         self.dir_edit.setText(s.value("rec_dir", os.path.join(os.path.expanduser("~"), "HackRF Recordings")))
+        radio = s.value("radio", "hackrf")
+        if radio not in ("hackrf", "sim"):
+            i = self.src_combo.findData(radio)
+            if i >= 0:
+                self.src_combo.setCurrentIndex(i)
+                self.on_radio_changed()
         self.rate_combo.blockSignals(True)
         self.rate_combo.setCurrentIndex(int(s.value("rate_idx", 3)))
         self.rate_combo.blockSignals(False)
@@ -716,6 +736,7 @@ class MainWindow(QtWidgets.QMainWindow):
         s.setValue("geometry", self.saveGeometry())
         s.setValue("rec_dir", self.dir_edit.text())
         s.setValue("rate_idx", self.rate_combo.currentIndex())
+        s.setValue("radio", self.src_combo.currentData())
         s.setValue("step_idx", self.step_combo.currentIndex())
         s.setValue("mode", self.mode_combo.currentText())
         lna, vga, _amp = self._user_gains or self._gains()
@@ -757,6 +778,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 src = FileSource(self.file_info, loop=self.loop_chk.isChecked())
             elif self.src_combo.currentIndex() == 0:
                 src = HackRFSource(rate, center)
+                src.set_gain("LNA", self.lna[1].value() * 8)
+                src.set_gain("VGA", self.vga[1].value() * 2)
+                src.set_gain("AMP", 14 if self.amp.isChecked() else 0)
+            elif self._radio_profile() is not None:
+                prof = self._radio_profile()
+                rate = self._fit_rate(rate)
+                src = SoapySource(rate, center, driver=prof.driver)
                 src.set_gain("LNA", self.lna[1].value() * 8)
                 src.set_gain("VGA", self.vga[1].value() * 2)
                 src.set_gain("AMP", 14 if self.amp.isChecked() else 0)
@@ -908,6 +936,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.aircraft.set_running(False)
                 return
         else:
+            if not self._radio_check(ADSB_FREQ, ADSB_RATE, "ADS-B"):
+                self.aircraft.set_running(False)
+                return
             self.rate_combo.blockSignals(True)
             self.rate_combo.setCurrentIndex(self.rate_combo.findData(ADSB_RATE))
             self.rate_combo.blockSignals(False)
@@ -923,7 +954,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 src.sample_rate = ADSB_RATE
             self.engine.set_center_freq(ADSB_FREQ)
             src.center_freq = ADSB_FREQ
-            if isinstance(src, HackRFSource):
+            if isinstance(src, SoapySource):
                 # ADS-B is weak and bursty: more gain than for broadcast FM
                 self._mode_gains(32, 40, True)
             if isinstance(src, SimulatedSource):
@@ -963,6 +994,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.aircraft.set_ais_running(False)
                 return
         else:
+            if not self._radio_check(AIS_CENTER, AIS_RATE, "AIS"):
+                self.aircraft.set_ais_running(False)
+                return
             self.rate_combo.blockSignals(True)
             self.rate_combo.setCurrentIndex(self.rate_combo.findData(AIS_RATE))
             self.rate_combo.blockSignals(False)
@@ -978,7 +1012,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 src.sample_rate = AIS_RATE
             self.engine.set_center_freq(AIS_CENTER)
             src.center_freq = AIS_CENTER
-            if isinstance(src, HackRFSource):
+            if isinstance(src, SoapySource):
                 self._mode_gains(32, 30, False)
         self.engine.listen_freq = 162.0e6
         self.freq_box.blockSignals(True)
@@ -1024,6 +1058,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.alerts.notify.connect(self._on_alert)
         self.alerts.unreadChanged.connect(self._alerts_tab_title)
         self.tabs.addTab(self.alerts, "🔔 Alerts")
+        self._build_v06_tabs()
         self.recordings = RecordingsView(self.settings, lambda: self.dir_edit.text())
         self.recordings.openIqRequested.connect(self.open_recording)
         self.tabs.addTab(self.recordings, "🎞 Recordings")
@@ -1033,6 +1068,242 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tray.setToolTip("HackRF Studio")
             self.tray.messageClicked.connect(lambda: (self.showNormal(), self.activateWindow(),
                                                       self.tabs.setCurrentWidget(self.alerts)))
+
+    def _build_v06_tabs(self):
+        from .acars_view import AcarsView
+        from .decoders.acars import AcarsTracker
+        from .decoders.ism import SensorTracker
+        from .decoders.sonde import SondeTracker
+        from .remote_view import RemoteView
+        from .sensors_view import SensorsView
+        from .sonde_view import SondeView
+        self.sensor_tracker = SensorTracker()
+        self.sensors = SensorsView(self.sensor_tracker, self.settings)
+        self.sensors.startRequested.connect(self.start_sensors)
+        self.sensors.stopRequested.connect(lambda: self._stop_kind("ism", self.sensors))
+        self.sensors.showUnknownChanged.connect(
+            lambda on: self._extra_kind == "ism" and setattr(self.engine.extra, "show_unknown", on))
+        self.tabs.addTab(self.sensors, "🌡 Sensors")
+        self.sonde_tracker = SondeTracker()
+        self.aircraft.sondes = self.sonde_tracker
+        self.sonde = SondeView(self.sonde_tracker, self.settings)
+        self.sonde.startRequested.connect(self.start_sonde)
+        self.sonde.stopRequested.connect(lambda: self._stop_kind("sonde", self.sonde))
+        self.sonde.showOnMap.connect(self._show_on_map)
+        self.tabs.addTab(self.sonde, "🎈 Weather balloons")
+        self.acars_tracker = AcarsTracker()
+        self.aircraft.acars = self.acars_tracker
+        self.acars = AcarsView(self.acars_tracker, self.settings)
+        self.acars.startRequested.connect(self.start_acars)
+        self.acars.stopRequested.connect(lambda: self._stop_kind("acars", self.acars))
+        self.acars.showOnMap.connect(self._show_on_map)
+        self.tabs.addTab(self.acars, "✉ ACARS")
+        self.remote = None
+        self.remote_view = RemoteView(self.settings)
+        self.remote_view.startRequested.connect(self.start_remote)
+        self.remote_view.stopRequested.connect(self.stop_remote)
+        self.remote_view.pinChanged.connect(lambda p: self.remote is not None and self.remote.set_pin(p))
+        self.remote_view.allowControlChanged.connect(
+            lambda on: self.remote is not None and self.remote.set_allow_control(on))
+        self.tabs.addTab(self.remote_view, "📱 Phone remote")
+        if self.remote_view.autostart_enabled():
+            QtCore.QTimer.singleShot(1500, lambda: self.remote_view.toggle.setChecked(True))
+
+    # generic start/stop for the receivers on engine.extra
+    def _stop_kind(self, kind: str, view):
+        if self._extra_kind == kind:
+            self._stop_extra()
+        else:
+            view.set_running(False)
+
+    def _start_planned(self, kind: str, view, center: float, fs: float, chans: list, make, gains=(32, 30, False)):
+        src = self._start_extra(kind, center, fs, gains=gains)
+        if src is None:
+            view.set_running(False)
+            return
+        if isinstance(src, FileSource):
+            fs = src.sample_rate
+            for ch in chans:
+                if isinstance(ch, dict) and "freq" in ch:
+                    ch["freq_offset"] = ch["freq"] - src.center_freq
+                if isinstance(ch, dict) and ch.get("type") == "search":
+                    ch["center"] = src.center_freq
+        try:
+            rx = make(fs, chans)
+        except Exception as e:  # noqa: BLE001
+            self._extra_kind = None
+            QtWidgets.QMessageBox.warning(self, "Receiver", f"Couldn't start it:\n{e}")
+            view.set_running(False)
+            return
+        self.engine.extra = rx
+        view.set_running(True)
+
+    def start_sensors(self, freq: float):
+        from .decoders import ism
+        center, fs, off = ism.plan_tuning(freq)
+        show = self.sensors.show_unknown()
+        holder = [{"freq": freq, "freq_offset": off}]
+        self._start_planned("ism", self.sensors, center, fs, holder,
+                            lambda fs_, ch: ism.IsmReceiver(fs_, ch[0]["freq_offset"], show_unknown=show),
+                            gains=(24, 20, False))
+        if self._extra_kind == "ism":
+            self.status(f"Listening for sensors on {freq / 1e6:.2f} MHz. Most send every 15-60 s.", 10000)
+
+    def start_sonde(self, req):
+        from .decoders import sonde
+        try:
+            center, fs, chans = sonde.plan_tuning(list(req))
+            p = self._radio_profile()
+            if (p is not None and not isinstance(self.engine.source, FileSource) and p.can(center, fs)
+                    and any(r.get("type") == "search" for r in req)):
+                # a narrower radio searches the busiest part of the band (402-404 MHz) instead
+                fs = self._fit_rate(2.4e6)
+                half = 0.4 * fs
+                center = 403e6
+                chans = [{"type": "search", "kind": "400", "center": center, "lo": center - half, "hi": center + half}]
+                self.status(f"The {p.name} is narrower than a HackRF, so it searches "
+                            f"{(center - half) / 1e6:.1f}-{(center + half) / 1e6:.1f} MHz.", 10000)
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "Weather balloons", str(e))
+            self.sonde.set_running(False)
+            return
+        self._start_planned("sonde", self.sonde, center, fs, chans, lambda fs_, ch: sonde.SondeReceiver(fs_, ch))
+        if self._extra_kind == "sonde":
+            self.status("Listening for weather balloons. NWS launches are around 5-6 AM and 5-6 PM Central.", 10000)
+
+    def start_acars(self, chans):
+        from .decoders import acars
+        try:
+            center, fs, planned = acars.plan_tuning(list(chans), self._rates())
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "ACARS", f"Those channels don't fit in one tuning: {e}")
+            self.acars.set_running(False)
+            return
+        self._start_planned("acars", self.acars, center, fs, planned, lambda fs_, ch: acars.AcarsReceiver(fs_, ch),
+                            gains=(32, 30, False))
+
+    def _tick_v06(self):
+        rx, kind = self.engine.extra, self._extra_kind
+        if rx is None:
+            return
+        try:
+            if kind == "ism":
+                for ev in rx.take_events():
+                    self.sensor_tracker.handle(ev)
+                self.sensors.refresh(rx.stats())
+            elif kind == "sonde":
+                for f in rx.take_frames():
+                    self.sonde_tracker.handle(f)
+                self.sonde.refresh(rx.stats())
+            elif kind == "acars":
+                for m in rx.take_messages():
+                    self.acars_tracker.handle(m)
+                self.acars.refresh(rx.stats())
+        except Exception as e:  # noqa: BLE001
+            self.status(f"Receiver update failed: {type(e).__name__}: {e}", 8000)
+
+    # phone remote
+    REMOTE_RECEIVERS = {"adsb": "ADS-B (aircraft)", "ais": "AIS (ships)", "rid": "Remote ID (drones)",
+                        "lora": "LoRa / Meshtastic", "sensors": "433 MHz sensors", "sonde": "Weather balloons",
+                        "acars": "ACARS"}
+
+    def start_remote(self, d: dict):
+        from .webremote import RemoteServer
+        try:
+            self.remote = RemoteServer(None, **d)
+            self.remote.start()
+        except (OSError, TypeError, ValueError) as e:
+            self.remote = None
+            self.remote_view.set_error(f"Could not open port {d.get('port')}: {e}")
+            self.remote_view.set_running(False, [])
+            return
+        self._remote_presets()
+        self.audio.tap = lambda a, r: self.remote is not None and self.remote.push_audio(a, r)
+        self.remote_view.set_running(True, self.remote.urls())
+
+    def stop_remote(self):
+        if self.remote is not None:
+            self.audio.tap = None
+            try:
+                self.remote.stop()
+            finally:
+                self.remote = None
+        self.remote_view.set_running(False, [])
+
+    def _remote_presets(self):
+        try:
+            self.remote.push_presets([{"name": p.name, "freq": p.freq, "mode": p.mode, "group": g}
+                                      for g, items in self.presets.groups() for p in items])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _remote_running(self) -> dict:
+        e = self.engine
+        return {"adsb": e.adsb is not None, "ais": e.ais is not None, "rid": e.drones is not None,
+                "lora": self._extra_kind == "lora", "sensors": self._extra_kind == "ism",
+                "sonde": self._extra_kind == "sonde", "acars": self._extra_kind == "acars"}
+
+    def _tick_remote(self):
+        r = self.remote
+        for c in r.take_commands():
+            try:
+                self._apply_remote(c)
+            except Exception as ex:  # noqa: BLE001
+                self.status(f"Phone command failed: {ex}", 5000)
+        if self._ticks % 6 == 0:
+            lna, vga, amp = self._gains()
+            r.push_state({"freq": self.engine.listen_freq, "mode": self.mode_combo.currentText(),
+                          "bw": self._bandwidth(), "lna": lna, "vga": vga, "amp": amp,
+                          "running": self.engine.source is not None, "receivers": self._remote_running(),
+                          "receiver_labels": self.REMOTE_RECEIVERS, "modes": list(MODES),
+                          "status": self.statusBar().currentMessage()})
+        if self._ticks % 30 == 0:
+            self.remote_view.set_clients(r.clients())
+            if r.clients():
+                tr = {"aircraft": self.tracker.snapshot(), "drones": self.drone_tracker.snapshot(),
+                      "mesh": self.mesh_tracker.positions()}
+                try:
+                    tr["ships"] = self.engine.decoders.ais.snapshot()
+                    tr["aprs"] = self.engine.decoders.aprs.snapshot()
+                except Exception:  # noqa: BLE001
+                    pass
+                if self.tracker.home:
+                    tr["home"] = {"lat": self.tracker.home[0], "lon": self.tracker.home[1]}
+                r.push_trackers(tr)
+
+    def _apply_remote(self, c: dict):
+        cmd = c.get("cmd")
+        if cmd in ("tune", "preset"):
+            if cmd == "preset" and c.get("mode") in MODES:
+                self.mode_combo.setCurrentText(c["mode"])
+            self.freq_box.setValue(float(c["freq"]) / 1e6)
+        elif cmd == "mode" and c.get("mode") in MODES:
+            self.mode_combo.setCurrentText(c["mode"])
+        elif cmd == "gain":
+            lna, vga, amp = self._gains()
+            self._set_gains(c.get("lna", lna), c.get("vga", vga), c.get("amp", amp))
+        elif cmd == "radio":
+            self.start_btn.setChecked(bool(c.get("on")))
+        elif cmd == "receiver":
+            name, on = c.get("name"), bool(c.get("on"))
+            running = self._remote_running().get(name)
+            if running is None or running == on:
+                return
+            if name == "adsb":
+                self.aircraft.set_running(on)
+                self.start_adsb() if on else self.stop_adsb()
+            elif name == "ais":
+                self.start_ais() if on else self.stop_ais()
+            elif name == "rid":
+                self.start_drones(self.drones_view.plan_key()) if on else self.stop_drones()
+            elif name == "lora":
+                self.start_lora(self.lora.selected_channels()) if on else self.stop_lora()
+            elif name == "sensors":
+                self.start_sensors(self.sensors.selected_frequency()) if on else self._stop_kind("ism", self.sensors)
+            elif name == "sonde":
+                self.start_sonde(self.sonde.requests()) if on else self._stop_kind("sonde", self.sonde)
+            elif name == "acars":
+                self.start_acars(self.acars.selected_channels()) if on else self._stop_kind("acars", self.acars)
 
     def _show_on_map(self, lat: float, lon: float):
         self.tabs.setCurrentWidget(self.aircraft)
@@ -1069,6 +1340,10 @@ class MainWindow(QtWidgets.QMainWindow):
     # narrowband receivers on engine.extra (weather satellites, LoRa)
     def _start_extra(self, kind: str, center: float, fs: float, gains=(32, 30, False)):
         """Stop whatever else runs and tune the HackRF to `center` at `fs`. Returns the source or None."""
+        if not self._radio_check(center, fs, {"weather": "Weather satellites", "lora": "LoRa",
+                                              "ism": "Sensors", "sonde": "Weather balloons",
+                                              "acars": "ACARS"}.get(kind, "This mode")):
+            return None
         self._stop_other_modes("")
         self._stop_extra()
         src = self.engine.source
@@ -1096,7 +1371,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.engine.set_center_freq(center)
             src.center_freq = center
         self.engine.set_baseband_filter(None)
-        if isinstance(src, HackRFSource) and gains:
+        if isinstance(src, SoapySource) and gains:
             self._mode_gains(*gains)
         self.engine.listening = False
         self.audio.clear()
@@ -1126,6 +1401,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 for f in rx.take_frames():
                     self.mesh_tracker.handle(f)
             self.lora.set_running(False)
+        elif kind in ("ism", "sonde", "acars"):
+            self._tick_v06()
+            {"ism": self.sensors, "sonde": self.sonde, "acars": self.acars}[kind].set_running(False)
         if rx is not None:
             try:
                 rx.close()
@@ -1183,7 +1461,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_lora(self, chans):
         from .decoders import lora as L
         try:
-            center, fs, planned = L.plan_tuning(list(chans), SAMPLE_RATES)
+            center, fs, planned = L.plan_tuning(list(chans), self._rates())
         except ValueError as e:
             QtWidgets.QMessageBox.information(self, "LoRa", f"Those channels don't fit in one tuning: {e}")
             self.lora.set_running(False)
@@ -1233,6 +1511,8 @@ class MainWindow(QtWidgets.QMainWindow):
     # ---- 20 Msps drone modes: Remote ID, FPV video, channel scan, strength tracker ------------
     def _ensure_wide(self, center: float):
         """Make sure the radio runs at 20 Msps with a 20 MHz filter, tuned to `center` (live sources)."""
+        if not self._radio_check(center, WIDE_RATE, "Drones and FPV video"):
+            return None
         src = self.engine.source
         if isinstance(src, FileSource):
             return src
@@ -1323,7 +1603,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.drones_view.set_running(False)
                 self.aircraft.set_rid_running(False)
                 return
-            if isinstance(src, HackRFSource):
+            if isinstance(src, SoapySource):
                 self._mode_gains(32, 30, False)
             rx = RemoteIdReceiver(self.drone_tracker, plan)
         if len(rx.missing) == 2:
@@ -1737,6 +2017,57 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.on_preset(p)
 
+    # ---- other radios ------------------------------------------------------------------
+    def _radio_profile(self):
+        """The profile of the selected live radio, or None for the simulator."""
+        d = self.src_combo.currentData()
+        return None if d == "sim" else radios.BY_DRIVER.get(d)
+
+    def _rates(self) -> list[float]:
+        p = self._radio_profile()
+        return p.sample_rates(SAMPLE_RATES) if p is not None else list(SAMPLE_RATES)
+
+    def _fit_rate(self, fs: float) -> float:
+        """The closest rate the selected radio offers (not above `fs` where possible)."""
+        rates = self._rates()
+        below = [r for r in rates if r <= fs * 1.001]
+        return max(below) if below else min(rates)
+
+    def _radio_check(self, center: float, fs: float, what: str) -> bool:
+        """Tell the user (and return False) when the selected radio can't do `what`."""
+        if isinstance(self.engine.source, FileSource):
+            return True
+        p = self._radio_profile()
+        why = p.can(center, fs) if p is not None else None
+        if why:
+            QtWidgets.QMessageBox.information(self, what, f"{what} {why}.\n\nA HackRF One can do it.")
+            return False
+        return True
+
+    def on_radio_changed(self, _i=None):
+        p = self._radio_profile()
+        cur = self.rate_combo.currentData()
+        self.rate_combo.blockSignals(True)
+        self.rate_combo.clear()
+        for r in self._rates():
+            self.rate_combo.addItem(f"{r / 1e6:g} Msps", r)
+        i = self.rate_combo.findData(cur)
+        self.rate_combo.setCurrentIndex(i if i >= 0 else self.rate_combo.count() - 1)
+        self.rate_combo.blockSignals(False)
+        tabs = {"fpv": self.fpv_view, "drones": self.drones_view, "weather": self.weather, "lora": self.lora,
+                "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars}
+        for key, w in tabs.items():
+            i = self.tabs.indexOf(w)
+            if i < 0:
+                continue
+            why = radios.tab_reason(p, key)
+            self.tabs.setTabEnabled(i, why is None)
+            self.tabs.setTabToolTip(i, why or "")
+        why = radios.tab_reason(p, "adsb")
+        self.aircraft.setToolTip(why or "")
+        if p is not None and p.driver != "hackrf":
+            self.status(f"{p.name} selected. Greyed-out tabs need more than this radio can do.", 8000)
+
     def on_rate(self, _i):
         if self.engine.source is not None and self.engine.source.can_set_rate:
             if isinstance(self.engine.source, SimulatedSource):
@@ -1931,13 +2262,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def _restore_user_gains(self):
         if self._user_gains is not None:
             g, self._user_gains = self._user_gains, None
-            if isinstance(self.engine.source, HackRFSource):
+            if isinstance(self.engine.source, SoapySource):
                 self._set_gains(*g)
 
     def _check_drops(self):
         """Show when the HackRF driver drops samples (it used to print a wall of "O"s)."""
         src = self.engine.source
-        if not isinstance(src, HackRFSource):
+        if not isinstance(src, SoapySource):
             self.drop_lbl.setText("")
             self._drops = (None, 0, 0.0)
             return
@@ -1969,7 +2300,7 @@ class MainWindow(QtWidgets.QMainWindow):
         e = self.engine
         if e.adsb is not None or e.ais is not None or e.drones is not None or e.tool is not None:
             return False
-        return self.auto_gain.isChecked() and isinstance(e.source, HackRFSource)
+        return self.auto_gain.isChecked() and isinstance(e.source, SoapySource)
 
     def _auto_gain(self):
         """Step the gain down while the input clips (never up)."""
@@ -2026,7 +2357,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._ticks += 1
         self._tick_drone_modes()
         if self._extra_kind is not None and self._ticks % 10 == 0:
-            self._tick_weather() if self._extra_kind == "weather" else self._tick_lora()
+            if self._extra_kind == "weather":
+                self._tick_weather()
+            elif self._extra_kind == "lora":
+                self._tick_lora()
+            else:
+                self._tick_v06()
+        if self.remote is not None:
+            self._tick_remote()
         if self._ticks % 30 == 0:
             self._tick_alerts()
         if self._ticks % 15 == 0 and (e.adsb is not None or e.ais is not None or e.drones is not None
@@ -2065,6 +2403,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if (self.view.center, self.view.rate) != (e.source.center_freq, e.source.sample_rate):
                 self._sync_view()
             self.view.push(spectra)
+            if self.remote is not None:
+                self.remote.push_spectrum(spectra[-1], e.source.center_freq, e.source.sample_rate)
             if self.aircraft.heat_on and self._ticks % 15 == 0:
                 self.aircraft.heat_feed(spectra[-1], e.source.center_freq, e.source.sample_rate)
         self.meter.setValue(int(max(-120, min(0, e.signal_level_db))))
@@ -2096,6 +2436,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, ev):
         self._stop_extra()
+        self.stop_remote()
         self.aircraft.gps.stop()
         if self.tray is not None:
             self.tray.hide()

@@ -83,6 +83,8 @@ class AircraftView(QtWidgets.QWidget):
         self.aprs = aprs            # AprsTracker
         self.drones = drones        # remoteid.DroneTracker
         self.mesh = None            # meshtastic.MeshTracker (set by the app)
+        self.sondes = None          # sonde.SondeTracker (set by the app)
+        self.acars = None           # acars.AcarsTracker (set by the app)
         self.settings = settings
         self._map_ready = False
         self.freq_getter = None     # the app sets it: () -> Hz the radio listens to
@@ -590,6 +592,14 @@ class AircraftView(QtWidgets.QWidget):
             self._fill(self.mesh_table, MESH_KEYS, rows, numeric_from=4)
             if rows:
                 parts.append(f"{len(rows)} Meshtastic node{'' if len(rows) == 1 else 's'}")
+        if self.sondes is not None:
+            sd = self.sondes.positions()
+            self._js(f"updateSondes({json.dumps(sd)})")
+            if sd:
+                parts.append(f"{len(sd)} weather balloon{'' if len(sd) == 1 else 's'}")
+        if self.acars is not None:
+            ac = self.acars.positions(max_age_s=3600)
+            self._js(f"updateAcars({json.dumps(ac)})")
         self.stats.setText(", ".join(parts) + (f"  {receiver_stats}" if receiver_stats else ""))
 
     def _mesh_rows(self) -> list[dict]:
