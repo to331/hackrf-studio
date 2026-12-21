@@ -215,7 +215,9 @@ def load_tle(norad: int, cache_dir: str | None, network: bool = True, force: boo
     now = _utc(now)
     cached = read_cache(cache_dir, norad)
     age_h = cached.fetched_hours(now) if cached else None
-    want = cached is None or age_h is None or age_h >= max_age_h or age_h < 0 \
+    # (a file written a moment ago can look a few ms 'in the future' on Windows: only a clock
+    # that went back by more than a few minutes counts as a bad age)
+    want = cached is None or age_h is None or age_h >= max_age_h or age_h < -0.1 \
         or (force and age_h >= FORCE_MIN_AGE_H)
     error = ""
     if network and want:
