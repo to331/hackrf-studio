@@ -424,6 +424,8 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addAction("Import frequencies from Excel or CSV…", self.presets.import_dialog)
         t.addAction("Export My frequencies to Excel or CSV…", self.presets.export_dialog)
         t.addAction("Open the frequency database in Excel", self.open_database)
+        t.addSeparator()
+        t.addAction("Restore default settings…", self.on_restore_defaults)
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
         h.addAction("Release notes on GitHub", lambda: QtGui.QDesktopServices.openUrl(
@@ -508,6 +510,46 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.engine.source is not None:
                 self.status("Radio reset: HackRF reopened with default gains (LNA 16, VGA 20, amp off).", 8000)
         QtCore.QTimer.singleShot(700, again)     # give the USB device a moment to close
+
+    # settings that survive "Restore default settings"
+    KEEP_ON_RESTORE = ("last_update_check",)
+
+    def on_restore_defaults(self):
+        """Every setting back to stock, then restart. My frequencies (a separate file), recordings
+        and the user's copy of the frequency database are left alone."""
+        r = QtWidgets.QMessageBox.question(
+            self, "Restore default settings",
+            "Put every setting back the way it was when HackRF Studio was installed?\n\n"
+            "Frequency, mode, sample rate, gains, volume, recordings folder, map location, decoder, "
+            "scanner, survey, drone and video options and the window layout go back to stock.\n\n"
+            "Kept: My frequencies, your recordings and your copy of the frequency database.\n\n"
+            "HackRF Studio will close and start again.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+        if r != QtWidgets.QMessageBox.Yes:
+            return
+        s = self.settings
+        keep = {k: s.value(k) for k in self.KEEP_ON_RESTORE if s.contains(k)}
+        self._restoring_defaults = True          # closeEvent must not save the current settings
+        self.close()                             # stops everything and releases the HackRF
+        s.clear()
+        for k, v in keep.items():
+            s.setValue(k, v)
+        s.sync()
+        prog, args, cwd = self._restart_command()
+        ok = QtCore.QProcess.startDetached(prog, args, cwd)
+        if isinstance(ok, tuple):
+            ok = ok[0]
+        if not ok:
+            QtWidgets.QMessageBox.information(
+                None, "HackRF Studio", "Settings are back to stock. Start HackRF Studio again.")
+        QtWidgets.QApplication.quit()
+
+    @staticmethod
+    def _restart_command() -> tuple[str, list[str], str]:
+        if getattr(sys, "frozen", False):         # the .exe
+            return sys.executable, sys.argv[1:], os.path.dirname(sys.executable)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return sys.executable, ["-m", "hackrf_studio"] + sys.argv[1:], root
 
     def on_about(self):
         QtWidgets.QMessageBox.about(
@@ -649,6 +691,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_view()
 
     def _save_settings(self):
+        if getattr(self, "_restoring_defaults", False):
+            return
         s = self.settings
         s.setValue("geometry", self.saveGeometry())
         s.setValue("rec_dir", self.dir_edit.text())

@@ -94,6 +94,7 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 - *Open the frequency database in Excel*: opens your own copy in `Documents\HackRF Studio` (app updates don't overwrite it). Add rows or change names there, save, then
 - *Import frequencies from Excel or CSV…*: adds the rows that aren't in the app yet to *My frequencies*; rows the app already has are skipped, so you can import the whole database again after each edit. Columns: Frequency (MHz), Mode, Name, Notes, Bandwidth (kHz).
 - *Export My frequencies to Excel or CSV…*
+- *Restore default settings…*: puts every setting (frequency, mode, sample rate, gains, volume, recordings folder, map location, decoder/scanner/survey/drone/video options, window layout) back to stock and restarts the app. My frequencies, your recordings and your copy of the database are kept. (*Reset radio* only touches the radio and the gains.)
 
 **Recording and playback**
 - *● Record IQ* saves the whole visible band as `iq_<date>_<MHz>.sigmf-data` + `.sigmf-meta` in the folder shown (default `HackRF Recordings` in your user folder). 8-bit IQ at 10 Msps is 20 MB per second, so keep captures short or lower the sample rate.
