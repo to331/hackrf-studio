@@ -95,10 +95,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.decoders = DecodersView(self.settings)
         self.decoders.enabledChanged.connect(self.engine.decoders.set_enabled)
         self.fpv_view = FpvView(self.settings, lambda: self.dir_edit.text())
-        self.fpv_view.watchRequested.connect(self.start_video)
-        self.fpv_view.stopRequested.connect(self.stop_video)
-        self.fpv_view.scanRequested.connect(self.start_fpv_scan)
+        self._fpv_auto = None          # fpvscan.FpvAutoScan while auto-scan runs
+        self.fpv_view.watchRequested.connect(lambda hz: (self._fpv_auto_stop(), self.start_video(hz)))
+        self.fpv_view.stopRequested.connect(lambda: (self._fpv_auto_stop(), self.stop_video()))
+        self.fpv_view.scanRequested.connect(lambda ch, w: (self._fpv_auto_stop(), self.start_fpv_scan(ch, w)))
         self.fpv_view.scanStopRequested.connect(self.stop_fpv_scan)
+        self.fpv_view.autoToggled.connect(self.on_fpv_auto)
+        self.fpv_view.nextRequested.connect(self.on_fpv_next)
         self.fpv_view.optionsChanged.connect(self.on_video_options)
         self.drones_view = DronesView(self.drone_tracker, self.settings)
         self.drones_view.startRequested.connect(self.start_drones)
@@ -185,7 +188,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.start_btn.toggled.connect(self.on_start_toggled)
         self.open_btn = QtWidgets.QPushButton("Open recording…")
         self.open_btn.clicked.connect(self.on_open_file)
+        self.reset_btn = QtWidgets.QPushButton("⟲ Reset")
+        self.reset_btn.setToolTip("Reset radio: closes and reopens the HackRF with the default gains\n"
+                                  "(LNA 16, VGA 20, amp off) and picks up where it was\n"
+                                  "(ADS-B, AIS, Remote ID, FPV video…). Use it if anything gets stuck.")
+        self.reset_btn.clicked.connect(self.on_reset_radio)
         row.addWidget(self.start_btn)
+        row.addWidget(self.reset_btn)
         row.addWidget(self.open_btn)
         f.addRow(row)
         v.addWidget(g)
@@ -409,12 +418,96 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QUrl.fromLocalFile(self.dir_edit.text())))
         m.addSeparator()
         m.addAction("Quit", self.close, QtGui.QKeySequence("Ctrl+Q"))
+        t = mb.addMenu("&Tools")
+        t.addAction("⟲ Reset radio", self.on_reset_radio, QtGui.QKeySequence("Ctrl+R"))
+        t.addSeparator()
+        t.addAction("Import frequencies from Excel or CSV…", self.presets.import_dialog)
+        t.addAction("Export My frequencies to Excel or CSV…", self.presets.export_dialog)
+        t.addAction("Open the frequency database in Excel", self.open_database)
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
         h.addAction("Release notes on GitHub", lambda: QtGui.QDesktopServices.openUrl(
             QtCore.QUrl(updater.RELEASES_PAGE)))
         h.addSeparator()
         h.addAction("About HackRF Studio", self.on_about)
+
+    # ---- Tools menu ------------------------------------------------------------------
+    def open_database(self):
+        """Open HackRF_Frequency_Database.xlsx in Excel: a copy in Documents\\HackRF Studio, so
+        edits survive app updates. Rows added or changed there come in with Tools > Import."""
+        from .presets_view import user_database_path
+        try:
+            path = user_database_path(create=True)
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "Frequency database", f"Couldn't find or copy the database:\n{e}")
+            return
+        if not path:
+            QtWidgets.QMessageBox.warning(self, "Frequency database", "HackRF_Frequency_Database.xlsx isn't "
+                                          "in this copy of the app.")
+            return
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
+        self.status(f"Opened {path}. Add or edit rows there, save, then Tools > Import frequencies from Excel "
+                    "to bring them into My frequencies.", 15000)
+
+    def _current_mode(self):
+        """What the radio is doing now, so Reset can pick it up again."""
+        e = self.engine
+        if e.adsb is not None:
+            return ("adsb",)
+        if e.ais is not None:
+            return ("ais",)
+        if e.drones is not None:
+            return ("rid", e.drones.plan)
+        if self._fpv_auto is not None:
+            return ("fpv_auto",)
+        if e.video is not None and self._video_hz is not None:
+            return ("video", self._video_hz)
+        return ("listen", self.engine.listen_freq)
+
+    def on_reset_radio(self):
+        """Close the HackRF, put the default gains back and start again where we were."""
+        if self._file_src() is not None:
+            self.status("Reset radio works on the HackRF; close the recording first.")
+            return
+        was_running = self.engine.source is not None
+        mode = self._current_mode()
+        self._fpv_auto_stop()
+        self._stop_other_modes("")
+        if self.engine.scanner is not None:
+            self.stop_scan()
+        self.start_btn.setChecked(False)          # stops the engine and releases the HackRF
+        self._user_gains = None
+        self._set_gains(16, 20, False)
+        self._ovl_since = None
+        self._gain_hold_until = 0.0
+        self._drops = (None, 0, 0.0)
+        self.drop_lbl.setText("")
+        self.ovl_lbl.setText("")
+        self.status("Resetting the radio…")
+        if not was_running:
+            self.status("Radio reset: default gains (LNA 16, VGA 20, amp off). Press Start when ready.", 8000)
+            return
+
+        def again():
+            kind = mode[0]
+            if kind == "adsb":
+                self.aircraft.set_running(True)
+                self.start_adsb()
+            elif kind == "ais":
+                self.start_ais()
+            elif kind == "rid":
+                self.start_drones(mode[1])
+            elif kind == "fpv_auto":
+                self.fpv_view.set_auto(True)
+            elif kind == "video":
+                self.start_video(mode[1])
+            else:
+                self.start_btn.setChecked(True)
+                if self.engine.source is not None:
+                    self.tune(mode[1], recenter=True)
+            if self.engine.source is not None:
+                self.status("Radio reset: HackRF reopened with default gains (LNA 16, VGA 20, amp off).", 8000)
+        QtCore.QTimer.singleShot(700, again)     # give the USB device a moment to close
 
     def on_about(self):
         QtWidgets.QMessageBox.about(
@@ -670,6 +763,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tune(hz, recenter=False)
 
     def on_preset(self, p: Preset):
+        self._fpv_auto_stop()
         if p.mode == "ADSB":
             self.aircraft.set_running(True)
             self.start_adsb()
@@ -891,6 +985,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_view()
 
     def _stop_drone_modes(self, leave: bool = True, keep: str = ""):
+        if keep not in ("video", "tool"):
+            self._fpv_auto_stop()          # auto-scan itself uses the video decoder and the channel scan
         if keep != "rid" and self.engine.drones is not None:
             self.stop_drones(leave=False)
         if keep != "video" and self.engine.video is not None:
@@ -1053,11 +1149,105 @@ class MainWindow(QtWidgets.QMainWindow):
         self.status(f"Measuring {len(channels)} video channels…")
 
     def stop_fpv_scan(self):
+        if self._fpv_auto is not None:
+            self._fpv_auto_stop()
+            self._stop_drone_modes()
+            return
         if isinstance(self.engine.tool, ChannelPowerScan):
             self.stop_tool()
 
+    # FPV auto-scan: sweep, stop on live video, resume when it ends
+    def on_fpv_auto(self, on: bool):
+        if not on:
+            if self._fpv_auto is not None:
+                self._fpv_auto_stop()
+                self._stop_drone_modes()
+            return
+        from .fpvscan import FpvAutoScan
+        chans = self.fpv_view.channels()
+        if not chans or isinstance(self.engine.source, FileSource):
+            if isinstance(self.engine.source, FileSource):
+                QtWidgets.QMessageBox.information(self, "FPV video", "Close the recording to scan with the HackRF.")
+            self.fpv_view.set_auto_running(False)
+            return
+        self._fpv_auto = FpvAutoScan(chans, self.fpv_view.cycle_seconds())
+        self.fpv_view.reset_hits_counter()
+        self._fpv_auto_scan()
+        if self._fpv_auto is not None:
+            self.status(f"Auto-scan: sweeping {len(chans)} video channels; it stops on any live analog video.",
+                        10000)
+
+    def _fpv_auto_scan(self):
+        """(Re)start the channel sweep for auto-scan."""
+        a = self._fpv_auto
+        if a is None:
+            return
+        if self.engine.video is not None:
+            self.stop_video(leave=False)
+        chans = a.sweep_channels()
+        self.start_fpv_scan(chans, False)
+        if not isinstance(self.engine.tool, ChannelPowerScan):     # couldn't start (no radio)
+            self._fpv_auto_stop()
+            return
+        self.fpv_view.set_scanning(False)          # the Scan button stays a plain Scan button
+        self.fpv_view.video.set_message("Auto-scan: sweeping for video…")
+
+    def _fpv_auto_stop(self):
+        if self._fpv_auto is None:
+            return
+        self._fpv_auto = None
+        self.fpv_view.set_auto_running(False)
+        if isinstance(self.engine.tool, ChannelPowerScan):
+            self.stop_tool(leave=False)
+
+    def on_fpv_next(self):
+        a = self._fpv_auto
+        if a is not None and a.state != "scan":
+            a.next()
+            self._fpv_auto_scan()
+
+    def _tick_fpv_auto(self):
+        a = self._fpv_auto
+        if a is None:
+            return
+        e = self.engine
+        if e.source is None:                        # radio stopped
+            self._fpv_auto_stop()
+            return
+        if a.state == "scan":
+            tool = e.tool
+            if not isinstance(tool, ChannelPowerScan):
+                self._fpv_auto_scan()
+                return
+            with tool.lock:
+                measured = len(tool.levels)
+            cand = a.pick(tool.results(), measured, tool.done)
+            if cand is not None:
+                self.stop_tool(leave=False)
+                a.start_try(cand)
+                self.start_video(cand[1])
+                self.fpv_view.set_auto_running(True)   # start_video must not look like a manual stop
+                if self._video_hz is None:          # the decoder couldn't start
+                    self._fpv_auto_stop()
+                    return
+            elif tool.done:
+                self._fpv_auto_scan()               # nothing this sweep: go round again
+        else:
+            if self._video_hz is None:              # video was stopped
+                self._fpv_auto_scan()
+                return
+            try:                                    # (the radio thread installs the decoder a moment later)
+                stats = e.video.stats() if e.video is not None else None
+            except Exception:
+                stats = None
+            if a.on_stats(stats) == "scan":
+                self._fpv_auto_scan()
+        if self._ticks % 10 == 0 and self._fpv_auto is not None:
+            self.fpv_view.show_auto(self._fpv_auto.describe(), self._fpv_auto.hits)
+
     # signal finder: strength tracker
     def start_track(self, hz: float, bw: float, tone: bool):
+        self._fpv_auto_stop()
         self._stop_other_modes("tool")
         if self.engine.tool is not None:
             self.stop_tool(leave=False)
@@ -1106,8 +1296,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 except Exception:
                     frame, stats = None, None
                 self.fpv_view.update_video(frame, stats)
+        if self._fpv_auto is not None:
+            self._tick_fpv_auto()
+            tool = e.tool
+            if isinstance(tool, ChannelPowerScan) and self._ticks % 5 == 0:
+                self.fpv_view.show_scan(tool.results(), tool.progress(), False)
+                self.fpv_view.show_auto(self._fpv_auto.describe(), self._fpv_auto.hits)
         tool = e.tool
-        if isinstance(tool, ChannelPowerScan):
+        if self._fpv_auto is not None:
+            pass
+        elif isinstance(tool, ChannelPowerScan):
             if self._ticks % 5 == 0 or tool.done:
                 self.fpv_view.show_scan(tool.results(), tool.progress(), tool.done)
             if tool.done:
@@ -1461,7 +1659,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.drop_lbl.setText("")
 
     def _auto_gain_active(self) -> bool:
-        return self.auto_gain.isChecked() and isinstance(self.engine.source, HackRFSource)
+        """Automatic gain backoff is for continuous signals (listening, FPV video). The burst
+        receivers (ADS-B, AIS, Remote ID) keep their gain: a strong nearby plane or ship clips
+        for a moment, which doesn't hurt decoding, and lowering the gain would lose the weak ones.
+        Scans and the strength tracker keep theirs too, so readings stay comparable."""
+        e = self.engine
+        if e.adsb is not None or e.ais is not None or e.drones is not None or e.tool is not None:
+            return False
+        return self.auto_gain.isChecked() and isinstance(e.source, HackRFSource)
 
     def _auto_gain(self):
         """Step the gain down while the input clips (never up)."""
@@ -1555,7 +1760,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_gain()
         self._check_drops()
         if e.overload:
-            self.ovl_lbl.setText("OVERLOAD: lowering gain…" if self._auto_gain_active() else "OVERLOAD: lower gain")
+            if self._auto_gain_active():
+                self.ovl_lbl.setText("OVERLOAD: lowering gain…")
+            elif e.adsb is not None or e.ais is not None or e.drones is not None:
+                self.ovl_lbl.setText("Strong bursts clip (fine for decoding)")
+            else:
+                self.ovl_lbl.setText("OVERLOAD: lower gain")
         else:
             self.ovl_lbl.setText("")
         parts = []

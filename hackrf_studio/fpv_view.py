@@ -36,6 +36,13 @@ def band_groups(bands: dict) -> list[tuple[str, list[tuple[str, float]]]]:
     """Whole families first ('All 5.8 GHz channels'), then each band of the table.
     Channels on the same frequency are listed once, with both names."""
     out = []
+    every: dict[float, list[str]] = {}
+    for _name, chans in bands.items():
+        for label, hz in chans:
+            every.setdefault(round(hz / 1e5) * 1e5, []).append(str(label))
+    if every:
+        allc = [("/".join(dict.fromkeys(labels)), hz) for hz, labels in sorted(every.items())]
+        out.append((f"All bands ({len(allc)} channels)", allc))
     for fam, lo, hi in FAMILIES:
         merged: dict[float, list[str]] = {}
         for _name, chans in bands.items():
@@ -132,6 +139,8 @@ class FpvView(QtWidgets.QWidget):
     scanRequested = QtCore.Signal(object, bool)  # [(label, Hz)], watch the strongest when done
     scanStopRequested = QtCore.Signal()
     optionsChanged = QtCore.Signal()
+    autoToggled = QtCore.Signal(bool)            # auto-scan on/off
+    nextRequested = QtCore.Signal()              # auto-scan: skip this feed
 
     def __init__(self, settings: QtCore.QSettings, dir_provider, parent=None):
         super().__init__(parent)
@@ -186,9 +195,35 @@ class FpvView(QtWidgets.QWidget):
         row.addWidget(self.scan_btn)
         row.addWidget(self.best_btn)
         lv.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self.auto_btn = QtWidgets.QPushButton("📡 Auto-scan")
+        self.auto_btn.setCheckable(True)
+        self.auto_btn.setToolTip("Works like a scanner: keeps sweeping the channels of the band above\n"
+                                 "(pick 'All bands' to cover 900 MHz to 5.8 GHz), stops on live analog video,\n"
+                                 "stays while it's on the air and carries on when it ends.")
+        self.auto_btn.toggled.connect(self._auto_toggled)
+        self.next_btn = QtWidgets.QPushButton("⏭ Next")
+        self.next_btn.setToolTip("Skip this feed for a minute and keep scanning.")
+        self.next_btn.setEnabled(False)
+        self.next_btn.clicked.connect(self.nextRequested.emit)
+        row.addWidget(self.auto_btn, 1)
+        row.addWidget(self.next_btn)
+        lv.addLayout(row)
+        self.cycle = QtWidgets.QCheckBox("Take turns between feeds (15 s each)")
+        self.cycle.setChecked(str(settings.value("fpv_cycle", "false")).lower() == "true")
+        self.cycle.toggled.connect(lambda on: self.settings.setValue("fpv_cycle", on))
+        lv.addWidget(self.cycle)
         self.scan_lbl = QtWidgets.QLabel("")
         self.scan_lbl.setWordWrap(True)
         lv.addWidget(self.scan_lbl)
+        self.hits = QtWidgets.QListWidget()
+        self.hits.setMaximumHeight(96)
+        self.hits.setToolTip("Video feeds auto-scan found. Double-click one to watch it.")
+        self.hits.itemDoubleClicked.connect(
+            lambda it: self.watchRequested.emit(float(it.data(QtCore.Qt.UserRole))))
+        self._hits_shown = 0
+        lv.addWidget(QtWidgets.QLabel("Feeds found"))
+        lv.addWidget(self.hits)
 
         g = QtWidgets.QGroupBox("Any frequency")
         f = QtWidgets.QHBoxLayout(g)
@@ -322,6 +357,44 @@ class FpvView(QtWidgets.QWidget):
         it = self.table.item(row, 1)
         if it is not None:
             self.watchRequested.emit(float(it.data(QtCore.Qt.UserRole)))
+
+    # ---- auto-scan ----------------------------------------------------------------
+    def _auto_toggled(self, on: bool):
+        self.auto_btn.setText("■ Stop auto-scan" if on else "📡 Auto-scan")
+        self.next_btn.setEnabled(on)
+        self.autoToggled.emit(on)
+
+    def set_auto(self, on: bool):
+        """Start or stop auto-scan as if the button was pressed."""
+        if self.auto_btn.isChecked() != on:
+            self.auto_btn.setChecked(on)
+
+    def set_auto_running(self, on: bool):
+        """The main window stopped (or started) auto-scan: update the button quietly."""
+        self.auto_btn.blockSignals(True)
+        self.auto_btn.setChecked(on)
+        self.auto_btn.blockSignals(False)
+        self.auto_btn.setText("■ Stop auto-scan" if on else "📡 Auto-scan")
+        self.next_btn.setEnabled(on)
+        if not on:
+            self.scan_lbl.setText("")
+
+    def cycle_seconds(self) -> float | None:
+        return 15.0 if self.cycle.isChecked() else None
+
+    def show_auto(self, text: str, hits: list[dict]):
+        self.scan_lbl.setText(text)
+        self._hits_shown = min(self._hits_shown, len(hits))
+        for h in hits[self._hits_shown:]:
+            ts = _dt.datetime.fromtimestamp(h["time"]).strftime("%H:%M:%S")
+            it = QtWidgets.QListWidgetItem(f"{ts}  {h['label']}  {h['hz'] / 1e6:.0f} MHz  {h['above']:+.0f} dB"
+                                           + (f"  {h['standard']}" if h.get("standard") else ""))
+            it.setData(QtCore.Qt.UserRole, h["hz"])
+            self.hits.insertItem(0, it)
+        self._hits_shown = len(hits)
+
+    def reset_hits_counter(self):
+        self._hits_shown = 0
 
     def _scan_clicked(self):
         if self.scanning:

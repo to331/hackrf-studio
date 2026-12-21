@@ -81,19 +81,26 @@ python -m hackrf_studio          # add --sim to start in the simulator
 
 **Drones tab → Remote ID**: press **🛸 Start Remote ID receiver** (also on the Map tab). Drones flying in the US must broadcast Remote ID: serial number, position, height, speed and the pilot's (or take-off) position. *Listen on: Auto* visits Bluetooth (one advertising channel at a time) and Wi-Fi channel 6 (2437 MHz) and 149 (5745 MHz) in turn; pick one to stay on it (DJI uses Wi-Fi beacons, most add-on modules Bluetooth). The app runs at 8 Msps on Bluetooth and 20 Msps on Wi-Fi, with LNA 32 / VGA 30 (lowered automatically if that overloads). Drones show on the map with a trail, their pilot as a yellow **P** and a dashed line between them; the table and the log list everything heard. Expect a few hundred metres of range with the stock antenna (a 2.4 GHz antenna helps a lot).
 
-**FPV video tab**: pick a band (or *All 5.8 GHz channels* etc.), then **▶ Watch strongest** (it measures every channel and shows the strongest), double-click a channel, or type any frequency and press *Watch*. Standard (NTSC/PAL) and polarity are found automatically; there's an option for the 6.5/6.0/5.5 MHz audio subcarrier. *📷 Snapshot* saves a PNG, *● Record video* an .avi (Motion-JPEG, plays in VLC) in the recordings folder. Use a 5.8 GHz (or 1.2 GHz…) antenna; the telescopic one is poor up there. Analog FPV video is an unencrypted broadcast; digital systems (DJI O3/O4, Walksnail, HDZero) are encrypted or proprietary and can't be watched.
+**FPV video tab**: pick a band (or *All 5.8 GHz channels* etc.), then **▶ Watch strongest** (it measures every channel and shows the strongest), double-click a channel, or type any frequency and press *Watch*. Standard (NTSC/PAL) and polarity are found automatically; there's an option for the 6.5/6.0/5.5 MHz audio subcarrier.
+**📡 Auto-scan** works like a scanner: it sweeps the chosen band (*All bands* = every 900 MHz, 1.2–1.3, 2.4, 3.3 and 5.8 GHz channel) over and over, stops on any channel with a live picture and goes back to sweeping when the picture is gone. Carriers that aren't analog video (Wi-Fi, digital links) are skipped for a minute. *⏭ Next* skips the feed you're watching, *Take turns between feeds* moves on every 15 s when several are up, and *Feeds found* lists every feed with its time (double-click one to watch it). *🔍 Scan band* is still there for a one-off measurement. *📷 Snapshot* saves a PNG, *● Record video* an .avi (Motion-JPEG, plays in VLC) in the recordings folder. Use a 5.8 GHz (or 1.2 GHz…) antenna; the telescopic one is poor up there. Analog FPV video is an unencrypted broadcast; digital systems (DJI O3/O4, Walksnail, HDZero) are encrypted or proprietary and can't be watched.
 
 **Drones tab → Signal finder**: tick the bands, press **▶ Start finder** (`hackrf_sweep` runs, the radio view pauses). Each band gets a strength bar and a best guess; the table lists every signal with its width, whether it's on all the time or in bursts, and what it probably is: analog FPV video (→ *📹 Watch video*), a digital video link (shown as a signal only), an RC control link hopping around 915 MHz or 2.4 GHz (ExpressLRS, Crossfire, FrSky…), or Wi-Fi. *🎯 Track strength* holds the HackRF on one signal with a big meter (and an optional tone whose pitch rises with strength): turn a directional antenna, or walk, until it peaks. These are guesses from the spectrum, not decodes.
 
 **Frequency list**: the search box filters by name, MHz, mode or decoder. Double-click to listen (a range entry starts the scanner). Right-click for: listen, scan the range or the whole group, record audio or IQ there, add to *My frequencies*, rename/remove your own, copy the frequency or details, show the band around it in the survey, or look the signal up on the Signal Identification Wiki. *＋ Save current* stores what you're tuned to under *My frequencies* (kept in `%APPDATA%\HackRF Studio\my_frequencies.json`); *My list ▾* imports from or exports to Excel or CSV. Entries marked *View* are spectrum-only (Wi-Fi, cellular, TV).
 The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering in Excel.
 
+**Tools menu** (between File and Help):
+- *⟲ Reset radio* (Ctrl+R, or the **⟲ Reset** button next to Start): closes and reopens the HackRF, puts the gains back to LNA 16 / VGA 20 / amp off, clears the warnings and carries on with what was running (ADS-B, AIS, Remote ID, video or auto-scan). Use it when the picture or the audio seems stuck.
+- *Open the frequency database in Excel*: opens your own copy in `Documents\HackRF Studio` (app updates don't overwrite it). Add rows or change names there, save, then
+- *Import frequencies from Excel or CSV…*: adds the rows that aren't in the app yet to *My frequencies*; rows the app already has are skipped, so you can import the whole database again after each edit. Columns: Frequency (MHz), Mode, Name, Notes, Bandwidth (kHz).
+- *Export My frequencies to Excel or CSV…*
+
 **Recording and playback**
 - *● Record IQ* saves the whole visible band as `iq_<date>_<MHz>.sigmf-data` + `.sigmf-meta` in the folder shown (default `HackRF Recordings` in your user folder). 8-bit IQ at 10 Msps is 20 MB per second, so keep captures short or lower the sample rate.
 - *● Record audio* saves what you hear as a WAV.
 - *Open recording…* plays a capture back in real time. You can click-tune within it, change mode, or start the ADS-B receiver if it was recorded at 1090 MHz (2/4/8 Msps). Raw `hackrf_transfer` files: pick format *ci8* and enter the rate and frequency you used.
 
-**Keyboard**: Space = start/stop, M = mute, Ctrl+O = open recording, arrow keys/mouse wheel on the frequency box step by the chosen step.
+**Keyboard**: Space = start/stop, Ctrl+R = reset the radio, M = mute, Ctrl+O = open recording, arrow keys/mouse wheel on the frequency box step by the chosen step.
 
 ## 4. Tips and limits
 - **CPU**: 8–10 Msps is the sweet spot. At 16–20 Msps the spectrum is fine but audio may stutter on slower PCs.
@@ -113,14 +120,15 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 | No sound | Check the Windows default output device and the Volume/Mute controls; the status bar says if no audio device was found. |
 | Choppy audio | Lower the sample rate (8 or 10 Msps) and FFT size. |
 | Map is blank but planes are listed | No internet for map tiles, or a firewall blocks `server.arcgisonline.com`. Try the layer switcher (top right of the map). |
-| No planes | Antenna length/position matters most; put it high, near a window. Check that the spectrum at 1090 MHz shows short bursts. |
+| No planes | Antenna length/position matters most; put it high, near a window. Check that the spectrum at 1090 MHz shows short bursts. "Strong bursts clip (fine for decoding)" near an airport is normal. Still nothing: press **⟲ Reset**. |
+| Something seems stuck (no picture, no audio, frozen waterfall) | Press **⟲ Reset** (Ctrl+R). If that doesn't help, unplug the HackRF, plug it back in and press Start. |
 | No ships | AIS only reaches about 20 miles from the water. Use a vertical antenna about 46 cm long, up high. |
 | Band survey says hackrf_sweep wasn't found | It's in the Windows download. From source, it comes with the `hackrf` conda package (`conda install -c conda-forge hackrf`). |
 | Band survey stops right away | Another program has the HackRF open (close SDR#/SDR++), or re-plug it. |
 | No drones on the map | Remote ID range is short: get within a few hundred metres, use a 2.4 GHz antenna, try *Listen on* Wi-Fi channel 6 for DJI. Older drones without Remote ID (or with it switched off) can't be seen this way; the Signal finder still shows their radio links. |
 | FPV picture rolls, tears or stays "No signal" | Raise the LNA/VGA gain until the carrier is well above the noise (but no OVERLOAD); make sure it's an analog transmitter; try Standard = NTSC or PAL and Polarity = Inverted. |
 | Choppy FPV video | Video needs 20 Msps: close other programs; a faster PC gives more frames per second. |
-| Red **OVERLOAD** | Too much signal for the HackRF's input. With *Lower the gain automatically on overload* ticked (RF gain panel) the app switches the RF amp off, then lowers LNA, then VGA until it stops; it never raises the gain, so turn it back up for weak signals. Modes that set their own gain (ADS-B, AIS, Remote ID) put yours back when they stop. |
+| Red **OVERLOAD** | Too much signal for the HackRF's input. With *Lower the gain automatically on overload* ticked (RF gain panel) the app switches the RF amp off, then lowers LNA, then VGA until it stops; it never raises the gain, so turn it back up for weak signals. It only does this while you listen or watch video: ADS-B, AIS and Remote ID keep their gain, because a close plane or ship clipping for a moment doesn't hurt decoding. Modes that set their own gain put yours back when they stop. |
 | Orange **DROPPING SAMPLES** | The PC isn't reading the HackRF fast enough. Lower the sample rate, close other programs, and plug the HackRF straight into a USB port on the PC (not a hub or front-panel port). Remote ID uses 8 Msps on Bluetooth and 20 Msps on Wi-Fi. |
 
 ## 6. Publishing an update

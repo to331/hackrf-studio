@@ -386,6 +386,61 @@ def test_cpu_budget():
     assert np.median(cpu) < 0.2           # ~20 ms on the dev machine
 
 
+def test_auto_scan_state_machine():
+    """Auto-scan: candidate above the noise -> try -> watch on lock -> back to scan when
+    the picture is gone; carriers that never lock and Next both skip the channel."""
+    from hackrf_studio import fpvscan as S
+    chans = [("A1", 5865e6), ("F4", 5800e6), ("R1", 5658e6), ("1.2G 1280", 1280e6)]
+    a = S.FpvAutoScan(chans)
+    t = 100.0
+    assert a.sweep_channels(t) == chans and a.state == "scan"
+    res = [("A1", 5865e6, -80, 2.0), ("F4", 5800e6, -40, 35.0), ("R1", 5658e6, -60, 12.0)]
+    assert a.pick(res, S.MIN_MEASURED - 1, False, t) is None          # too few measured yet
+    cand = a.pick(res, S.MIN_MEASURED, False, t)
+    assert cand == ("F4", 5800e6, 35.0)                               # strongest first
+    a.start_try(cand, t)
+    assert a.state == "try" and a.on_stats({"locked": False}, t + 1) is None
+    assert a.on_stats({"locked": True, "standard": "NTSC"}, t + 1.5) is None
+    assert a.state == "watch" and len(a.hits) == 1 and a.hits[0]["standard"] == "NTSC"
+    assert "watching F4" in a.describe()
+    assert a.on_stats({"locked": False}, t + 1.5 + S.LOST_S - 0.5) is None   # brief dropout
+    assert a.on_stats({"locked": False}, t + 1.5 + S.LOST_S + 0.5) == "scan"  # gone
+    assert a.state == "scan" and a.current is None
+    t2 = t + 6
+    order = a.sweep_channels(t2)                    # F4 skipped briefly, sweep resumes after it
+    assert order == [("R1", 5658e6), ("1.2G 1280", 1280e6), ("A1", 5865e6)]
+    # a carrier with no picture is skipped for a while
+    cand = a.pick(res, 3, True, t2)
+    assert cand == ("R1", 5658e6, 12.0)             # F4 is still skipped
+    a.start_try(cand, t2)
+    assert a.on_stats(None, t2 + S.TRY_S + 0.1) == "scan"
+    assert a.pick(res, 3, True, t2 + 1) is None and a.sweeps == 1
+    assert ("R1", 5658e6) not in a.sweep_channels(t2 + 1)
+    assert ("R1", 5658e6) in a.sweep_channels(t2 + S.TRY_S + S.NOT_VIDEO_SKIP_S + 1)
+    # Next skips the feed being watched
+    t3 = t2 + 200
+    a.sweep_channels(t3)
+    a.start_try(("F4", 5800e6, 35.0), t3)
+    a.on_stats({"locked": True}, t3 + 0.5)
+    assert a.next(t3 + 1) == "scan" and ("F4", 5800e6) not in a.sweep_channels(t3 + 2)
+    # everything skipped: sweep them all anyway
+    b = S.FpvAutoScan(chans[:1])
+    b.start_try(("A1", 5865e6, 20.0), t)
+    b.next(t)
+    assert b.sweep_channels(t + 1) == chans[:1]
+
+
+def test_auto_scan_takes_turns():
+    from hackrf_studio import fpvscan as S
+    a = S.FpvAutoScan([("F4", 5800e6), ("1.2G 1280", 1280e6)], cycle_s=15)
+    a.start_try(("F4", 5800e6, 30.0), 0.0)
+    a.on_stats({"locked": True}, 0.5)
+    assert a.on_stats({"locked": True}, 10.0) is None
+    assert a.on_stats({"locked": True}, 16.0) == "scan"            # its turn is over
+    assert ("F4", 5800e6) not in a.sweep_channels(17.0)
+    assert ("F4", 5800e6) in a.sweep_channels(16.0 + S.CYCLE_SKIP_S + 1)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

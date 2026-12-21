@@ -50,7 +50,8 @@ a = Analysis(
     hiddenimports=["SoapySDR", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
                    "sounddevice", "scipy.signal", "scipy.special", "scipy.ndimage", "openpyxl",
                    "hackrf_studio.fpv", "hackrf_studio.decoders.ble", "hackrf_studio.decoders.wifi",
-                   "hackrf_studio.decoders.remoteid", "hackrf_studio.drones", "hackrf_studio.avi"],
+                   "hackrf_studio.decoders.remoteid", "hackrf_studio.drones", "hackrf_studio.avi",
+                   "hackrf_studio.fpvscan"],
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )

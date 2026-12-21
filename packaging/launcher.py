@@ -83,7 +83,8 @@ def _self_test(out_path: str) -> int:
 
     def drones():
         from hackrf_studio.decoders import ble, remoteid, wifi
-        from hackrf_studio import avi, drones as dr, fpv
+        from hackrf_studio import avi, drones as dr, fpv, fpvscan
+        assert fpvscan.FpvAutoScan([("F4", 5800e6)]).sweep_channels() == [("F4", 5800e6)]
         msg = remoteid.encode_basic_id("SELFTEST0001")
         got = remoteid.from_ble_adv_data(remoteid.ble_adv_data(msg))
         assert got and got[0]["uas_id"] == "SELFTEST0001", got

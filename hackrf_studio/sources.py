@@ -199,6 +199,17 @@ class HackRFSource(IQSource):
     def set_center_freq(self, hz: float) -> None:
         self.center_freq = float(hz)
         self.dev.setFrequency(self._soapy.SOAPY_SDR_RX, 0, self.center_freq)
+        self._drain()
+
+    def _drain(self) -> None:
+        """Throw away samples already waiting in the driver's buffers (taken before a retune),
+        so scans and decoders don't see the old frequency for a moment."""
+        if self.stream is None:
+            return
+        for _ in range(self.STREAM_BUFFERS + 4):
+            sr = self.dev.readStream(self.stream, [self._buf], self._buf.size, timeoutUs=0)
+            if sr.ret <= 0:
+                break
 
     def set_sample_rate(self, sps: float) -> None:
         restart = self.stream is not None

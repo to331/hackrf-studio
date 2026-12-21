@@ -18,7 +18,40 @@ MY_GROUP = "My frequencies"
 SHORT_TOOL = {"RDS": "RDS", "TONES": "Tones", "CW": "Morse", "APRS": "APRS", "SAME": "SAME",
               "ADSB": "Map", "AIS": "Map", "FPV": "Video", "RID": "Map"}
 
-__all__ = ["Preset", "PresetsView", "MY_GROUP"]
+__all__ = ["Preset", "PresetsView", "MY_GROUP", "read_table", "user_database_path", "shipped_database"]
+
+
+# modes besides the demodulators: spectrum-only, and the ones that start a receiver or a tab
+SPECIAL_MODES = ("VIEW", "ADSB", "AIS", "FPV", "RID")
+DATABASE_NAME = "HackRF_Frequency_Database.xlsx"
+
+
+def shipped_database() -> str | None:
+    """The database that comes with the app (next to the .exe, or in the source folder)."""
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.join(os.path.dirname(sys.executable), DATABASE_NAME),
+             os.path.join(os.path.dirname(here), DATABASE_NAME),
+             os.path.join(here, DATABASE_NAME)]
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
+def user_database_path(create: bool = False) -> str | None:
+    """Your own copy in Documents\\HackRF Studio (app updates replace the app folder, not this).
+    With create=True it is copied from the shipped database when missing."""
+    docs = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DocumentsLocation) or os.path.expanduser("~")
+    path = os.path.join(docs, "HackRF Studio", DATABASE_NAME)
+    if os.path.isfile(path):
+        return path
+    if not create:
+        return None
+    src = shipped_database()
+    if src is None:
+        return None
+    import shutil
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copyfile(src, path)
+    return path
 
 
 def user_file() -> str:
@@ -90,7 +123,7 @@ def read_table(path: str) -> list[Preset]:
             continue
         hz = f * 1e6 if f < 7000 else f          # MHz, or already Hz
         mode = str(r[cm]).strip().upper() if cm is not None and cm < len(r) and r[cm] else "NFM"
-        if mode not in MODES and mode not in ("VIEW",):
+        if mode not in MODES and mode not in SPECIAL_MODES:
             mode = "NFM"
         name = str(r[cn]).strip() if cn is not None and cn < len(r) and r[cn] else mhz_text(hz)
         note = str(r[cnote]).strip() if cnote is not None and cnote < len(r) and r[cnote] else ""
@@ -306,23 +339,44 @@ class PresetsView(QtWidgets.QWidget):
         save_user(self.user)
         self._populate()
 
-    def _import(self):
+    def import_dialog(self):
+        start = user_database_path(create=False) or ""
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Import frequencies", "", "Spreadsheets (*.xlsx *.csv);;All files (*)")
+            self, "Import frequencies", start, "Spreadsheets (*.xlsx *.csv);;All files (*)")
         if not path:
             return
         try:
-            items = read_table(path)
+            added, skipped = self.import_file(path)
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Import", f"Couldn't read that file:\n{e}")
             return
-        have = {(round(u.freq), u.name) for u in self.user}
-        new = [p for p in items if (round(p.freq), p.name) not in have]
+        msg = f"Added {added} frequencies to My frequencies."
+        if skipped:
+            msg += f" {skipped} rows were already in the list (built in or yours) and were left alone."
+        QtWidgets.QMessageBox.information(self, "Import", msg)
+
+    _import = import_dialog
+
+    def import_file(self, path: str) -> tuple[int, int]:
+        """Add the rows of a CSV/Excel file that aren't in the list yet to My frequencies.
+        Rows identical to a built-in entry (same name, frequency and mode) are skipped, so the
+        whole frequency database can be imported to pick up only what was added or edited."""
+        items = read_table(path)
+        have = {(round(p.freq), p.name.strip().lower(), p.mode) for p in self.all_presets()}
+        new, seen = [], set()
+        for p in items:
+            k = (round(p.freq), p.name.strip().lower(), p.mode)
+            if k in have or k in seen:
+                continue
+            seen.add(k)
+            new.append(p)
         self.user.extend(new)
         save_user(self.user)
         self._populate()
-        QtWidgets.QMessageBox.information(self, "Import", f"Added {len(new)} frequencies to My frequencies"
-                                          + (f" ({len(items) - len(new)} were already there)." if len(new) < len(items) else "."))
+        return len(new), len(items) - len(new)
+
+    def export_dialog(self):
+        self._export()
 
     def _export(self):
         path, filt = QtWidgets.QFileDialog.getSaveFileName(

@@ -91,6 +91,8 @@ class RadioEngine:
         """Run `fn()` on the radio thread before the next block."""
         if self._running:
             self._cmds.put(fn)
+        elif self.source is None:
+            return      # nothing open: the app applies its current settings when the radio starts
         else:
             try:
                 fn()

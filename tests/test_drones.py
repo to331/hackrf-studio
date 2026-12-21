@@ -258,6 +258,32 @@ def test_simulated_drone_path():
     assert x.dtype == np.complex64 and x.size == 1 << 16
 
 
+def test_engine_call_without_radio():
+    """Settings changed before the radio starts are ignored, not an error popup (v0.4.2)."""
+    from hackrf_studio.engine import RadioEngine
+    e = RadioEngine(None)
+    assert e.source is None
+    e.set_gain("LNA", 16)                 # used to fail: 'NoneType' object has no attribute 'set_gain'
+    e.call(lambda: 1 / 0)
+    assert not getattr(e, "error", None)
+
+
+def test_frequency_database_import_reads_every_row():
+    """Tools > Import: the shipped database reads back whole, special modes included."""
+    try:
+        from hackrf_studio import presets_view as P
+    except ImportError:          # no Qt here
+        return
+    path = P.shipped_database()
+    if path is None:
+        return
+    items = P.read_table(path)
+    assert len(items) >= 600
+    modes = {p.mode for p in items}
+    assert {"ADSB", "FPV", "RID"} <= modes
+    assert all(p.freq > 0 for p in items)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
