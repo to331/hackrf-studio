@@ -1,13 +1,18 @@
 """Map tab: live Leaflet map (Qt WebEngine) of aircraft (ADS-B), ships (AIS), APRS
-stations and drones (Remote ID), with a sortable table for each."""
+stations, drones (Remote ID) and Meshtastic nodes (LoRa), with a sortable table for each; the
+receiver's location (typed in or live from a GPS, gps.py) and the signal strength heat map
+(heatmap.py)."""
 from __future__ import annotations
 
 import json
 import os
+import time
 
 from PySide6 import QtCore, QtWidgets
 
+from . import gps as G
 from .adsb import AdsbTracker
+from .heatmap import HeatLogger, band_power
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
@@ -42,6 +47,13 @@ DRONE_COLUMNS = ["Drone ID", "Type", "Status", "Height (m)", "Speed (m/s)", "Hea
                  "Operator ID", "Heard via", "Signal (dBFS)", "Latitude", "Longitude", "Msgs", "Seen (s ago)"]
 DRONE_KEYS = ["id", "ua_type", "status", "height", "speed", "track", "pilot_dist", "operator_id", "via", "rssi",
               "lat", "lon", "msgs", "age"]
+HEAT_BWS = [("12.5 kHz (walkie-talkie, NFM)", 12.5e3), ("25 kHz", 25e3), ("200 kHz (FM broadcast)", 200e3),
+            ("1 MHz", 1e6), ("2 MHz (Wi-Fi/Bluetooth burst)", 2e6), ("6 MHz (TV, video)", 6e6),
+            ("20 MHz (Wi-Fi, FPV video)", 20e6)]
+MESH_COLUMNS = ["Node", "Name", "Short", "Hardware", "Battery (%)", "SNR (dB)", "Altitude (m)",
+                "Latitude", "Longitude", "Heard (s ago)"]
+MESH_KEYS = ["id", "name", "short", "hw", "battery", "snr", "alt", "lat", "lon", "age"]
+HEAT_FIX_MAX_AGE_S = 5.0      # a sample needs a GPS fix at most this old
 
 
 class _NumItem(QtWidgets.QTableWidgetItem):
@@ -70,8 +82,20 @@ class AircraftView(QtWidgets.QWidget):
         self.ships = ships          # AisTracker
         self.aprs = aprs            # AprsTracker
         self.drones = drones        # remoteid.DroneTracker
+        self.mesh = None            # meshtastic.MeshTracker (set by the app)
         self.settings = settings
         self._map_ready = False
+        self.freq_getter = None     # the app sets it: () -> Hz the radio listens to
+        self.gps = G.GpsManager(self)
+        self.gps.fixChanged.connect(self._on_fix)
+        self.gps.statusChanged.connect(lambda t: self.gps_lbl.setText(t))
+        self._home_saved_t = 0.0
+        self.heat: HeatLogger | None = None
+        self.heat_on = False
+        self._heat_t = 0.0
+        self._heat_drawn = -1
+        self._heat_draw_t = 0.0
+        self._last_level = None
 
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(4, 4, 4, 4)
@@ -96,7 +120,7 @@ class AircraftView(QtWidgets.QWidget):
         self.rid_btn.toggled.connect(lambda on: (self.droneStartRequested if on else self.droneStopRequested).emit())
         bar.addWidget(self.rid_btn)
         bar.addSpacing(16)
-        bar.addWidget(QtWidgets.QLabel("Receiver location  lat"))
+        bar.addWidget(QtWidgets.QLabel("Your location  lat"))
         self.lat_edit = QtWidgets.QLineEdit(str(settings.value("home_lat", "")))
         self.lat_edit.setPlaceholderText("e.g. 41.88")
         self.lat_edit.setMaximumWidth(90)
@@ -118,6 +142,8 @@ class AircraftView(QtWidgets.QWidget):
         self.stats = QtWidgets.QLabel("")
         bar.addWidget(self.stats)
         v.addLayout(bar)
+        v.addLayout(self._build_location_row(settings))
+        v.addLayout(self._build_heat_row(settings))
 
         # ---- map + table ---------------------------------------------------
         split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
@@ -156,11 +182,296 @@ class AircraftView(QtWidgets.QWidget):
         self.lists.addTab(self.ship_table, "Ships (AIS)")
         self.lists.addTab(self.aprs_table, "APRS stations")
         self.lists.addTab(self.drone_table, "Drones (Remote ID)")
+        self.mesh_table = self._make_table(MESH_COLUMNS)
+        self.mesh_table.cellClicked.connect(self._mesh_clicked)
+        self.lists.addTab(self.mesh_table, "Meshtastic nodes (LoRa)")
         split.addWidget(self.lists)
         split.setSizes([600, 250])
         v.addWidget(split)
 
         self.apply_home(quiet=True)
+        QtCore.QTimer.singleShot(0, self._start_gps)
+
+    # ---- location source ---------------------------------------------------------
+    def _build_location_row(self, settings):
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("📍 Location from"))
+        self.gps_src = QtWidgets.QComboBox()
+        for key, text in G.SOURCES:
+            self.gps_src.addItem(text, key)
+        i = self.gps_src.findData(str(settings.value("gps_source", "manual")))
+        self.gps_src.setCurrentIndex(max(i, 0))
+        self.gps_src.setToolTip("Where the app gets your position (the ⌂ on the map, distances, satellite passes,\n"
+                                "the heat map). With a GPS it follows you as you move.")
+        row.addWidget(self.gps_src)
+        self.gps_port = QtWidgets.QComboBox()
+        self.gps_port.setEditable(True)
+        self.gps_port.setMinimumWidth(170)
+        self.gps_port.setToolTip("The COM port of the USB GPS (look in Device Manager > Ports if unsure).")
+        row.addWidget(self.gps_port)
+        self.gps_baud = QtWidgets.QComboBox()
+        for b in G.BAUD_RATES:
+            self.gps_baud.addItem(f"{b} baud", b)
+        self.gps_baud.setCurrentIndex(max(0, self.gps_baud.findData(int(settings.value("gps_baud", 4800) or 4800))))
+        self.gps_baud.setToolTip("Most GPS dongles use 4800 or 9600; u-blox ones often 9600.")
+        row.addWidget(self.gps_baud)
+        self.gps_host = QtWidgets.QLineEdit(str(settings.value("gps_host", "")))
+        self.gps_host.setPlaceholderText("phone-ip:port, e.g. 192.168.1.20:11123")
+        self.gps_host.setToolTip("A phone app that shares its GPS as NMEA over TCP (e.g. \"GPS 2 IP\", \"Share GPS\").")
+        self.gps_host.setMinimumWidth(200)
+        row.addWidget(self.gps_host)
+        self.gps_btn = QtWidgets.QPushButton("Connect")
+        self.gps_btn.clicked.connect(self._start_gps)
+        row.addWidget(self.gps_btn)
+        self.gps_follow = QtWidgets.QCheckBox("Keep the map on me")
+        self.gps_follow.setChecked(str(settings.value("gps_follow", "false")).lower() == "true")
+        self.gps_follow.toggled.connect(lambda on: self.settings.setValue("gps_follow", "true" if on else "false"))
+        row.addWidget(self.gps_follow)
+        self.gps_lbl = QtWidgets.QLabel("")
+        self.gps_lbl.setStyleSheet("color:#9e9e9e")
+        row.addWidget(self.gps_lbl, 1)
+        self.gps_src.currentIndexChanged.connect(self._gps_source_changed)
+        self._fill_ports(str(settings.value("gps_port", "")))
+        self._gps_source_changed()
+        return row
+
+    def _fill_ports(self, want: str = ""):
+        cur = want or self.gps_port.currentText()
+        self.gps_port.clear()
+        for dev, desc in G.serial_ports():
+            self.gps_port.addItem(f"{dev}  {desc}" if desc and desc != dev else dev, dev)
+        if cur:
+            i = self.gps_port.findData(cur)
+            if i < 0:
+                self.gps_port.addItem(cur, cur)
+                i = self.gps_port.count() - 1
+            self.gps_port.setCurrentIndex(i)
+
+    def _gps_source_changed(self, *_):
+        kind = self.gps_src.currentData()
+        self.gps_port.setVisible(kind == "serial")
+        self.gps_baud.setVisible(kind == "serial")
+        self.gps_host.setVisible(kind == "network")
+        self.gps_btn.setVisible(kind != "manual")
+        self.gps_follow.setVisible(kind != "manual")
+        self.lat_edit.setReadOnly(kind != "manual")
+        self.lon_edit.setReadOnly(kind != "manual")
+        if kind == "serial":
+            self._fill_ports()
+        if kind in ("manual", "windows"):
+            self._start_gps()
+        else:
+            self.gps.stop()
+            self.gps_lbl.setText("Press Connect.")
+
+    def _gps_target(self) -> str:
+        if self.gps_src.currentData() == "serial":
+            return self.gps_port.currentData() or self.gps_port.currentText().split()[0] if self.gps_port.currentText() else ""
+        return self.gps_host.text().strip()
+
+    def _start_gps(self):
+        kind = self.gps_src.currentData()
+        s = self.settings
+        s.setValue("gps_source", kind)
+        s.setValue("gps_baud", self.gps_baud.currentData())
+        if kind == "serial":
+            s.setValue("gps_port", self._gps_target())
+        if kind == "network":
+            s.setValue("gps_host", self.gps_host.text().strip())
+        self.gps.start(kind, self._gps_target(), int(self.gps_baud.currentData() or 4800))
+        self.gps_lbl.setText(self.gps.status)
+
+    def _on_fix(self, fix):
+        """Live position: move the receiver location (and the map, if following)."""
+        self.lat_edit.setText(f"{fix.lat:.6f}")
+        self.lon_edit.setText(f"{fix.lon:.6f}")
+        h = (fix.lat, fix.lon)
+        self.tracker.home = h
+        now = time.time()
+        if now - self._home_saved_t > 60:
+            self._home_saved_t = now
+            self.settings.setValue("home_lat", self.lat_edit.text())
+            self.settings.setValue("home_lon", self.lon_edit.text())
+        self._js(f"moveHome({fix.lat}, {fix.lon}, {json.dumps(fix.acc_m)}, {json.dumps(self.gps_follow.isChecked())})")
+
+    def gps_fix(self):
+        """The latest live fix if it's fresh, else None."""
+        f = self.gps.fix
+        if f is None or self.gps.kind == "manual" or time.time() - f.time > HEAT_FIX_MAX_AGE_S:
+            return None
+        return f
+
+    # ---- heat map ------------------------------------------------------------------
+    def _build_heat_row(self, settings):
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("🌡 Heat map of"))
+        self.heat_mhz = QtWidgets.QDoubleSpinBox()
+        self.heat_mhz.setRange(1.0, 6000.0)
+        self.heat_mhz.setDecimals(4)
+        self.heat_mhz.setSuffix(" MHz")
+        self.heat_mhz.setValue(float(settings.value("heat_mhz", 462.5625) or 462.5625))
+        self.heat_mhz.setToolTip("The signal to map. It has to be inside the band the radio shows\n"
+                                 "(the spectrum view), whatever mode is running.")
+        row.addWidget(self.heat_mhz)
+        cur = QtWidgets.QPushButton("Use current")
+        cur.setToolTip("Take the frequency the radio is listening to.")
+        cur.clicked.connect(self._heat_use_current)
+        row.addWidget(cur)
+        row.addWidget(QtWidgets.QLabel("width"))
+        self.heat_bw = QtWidgets.QComboBox()
+        for text, bw in HEAT_BWS:
+            self.heat_bw.addItem(text, bw)
+        self.heat_bw.setCurrentIndex(max(0, self.heat_bw.findData(float(settings.value("heat_bw", 25e3) or 25e3))))
+        row.addWidget(self.heat_bw)
+        row.addWidget(QtWidgets.QLabel("squares"))
+        self.heat_cell = QtWidgets.QComboBox()
+        for m in (5, 10, 15, 25, 50, 100, 250):
+            self.heat_cell.addItem(f"{m} m", float(m))
+        self.heat_cell.setCurrentIndex(max(0, self.heat_cell.findData(float(settings.value("heat_cell", 15) or 15))))
+        self.heat_cell.currentIndexChanged.connect(self._heat_cell_changed)
+        row.addWidget(self.heat_cell)
+        self.heat_btn = QtWidgets.QPushButton("● Start mapping")
+        self.heat_btn.setCheckable(True)
+        self.heat_btn.setToolTip("Logs the signal's strength at your GPS position about twice a second\n"
+                                 "while you walk or drive, and paints it on the map (red = strongest).")
+        self.heat_btn.toggled.connect(self._heat_toggled)
+        row.addWidget(self.heat_btn)
+        for text, fn, tip in (("Clear", self._heat_clear, "Forget the samples (save them first if you want them)."),
+                              ("Save…", self._heat_save, "Save the samples as CSV (Excel) or the squares as GeoJSON."),
+                              ("Open…", self._heat_load, "Show a heat map saved earlier (CSV).")):
+            b = QtWidgets.QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        self.heat_lbl = QtWidgets.QLabel("Needs a live location (GPS or Windows Location) above.")
+        self.heat_lbl.setStyleSheet("color:#9e9e9e")
+        row.addWidget(self.heat_lbl, 1)
+        return row
+
+    def _heat_use_current(self):
+        if self.freq_getter is not None:
+            self.heat_mhz.setValue(float(self.freq_getter()) / 1e6)
+
+    def _heat_cell_changed(self, *_):
+        self.settings.setValue("heat_cell", self.heat_cell.currentData())
+        if self.heat is not None:
+            self.heat.set_cell_size(self.heat_cell.currentData())
+            self._heat_drawn = -1
+            self._draw_heat(force=True)
+
+    def _heat_toggled(self, on: bool):
+        self.heat_btn.setText("■ Stop mapping" if on else "● Start mapping")
+        freq, bw = self.heat_mhz.value() * 1e6, float(self.heat_bw.currentData())
+        self.settings.setValue("heat_mhz", self.heat_mhz.value())
+        self.settings.setValue("heat_bw", bw)
+        if on:
+            if self.heat is None or abs(self.heat.freq - freq) > 1 or self.heat.bw != bw:
+                self.heat = HeatLogger(freq, bw, float(self.heat_cell.currentData()))
+                self._js("heatClear()")
+            self.heat_mhz.setEnabled(False)
+            self.heat_bw.setEnabled(False)
+            if self.gps.kind == "manual":
+                self.heat_lbl.setText("Mapping needs a live location: pick Windows Location or a GPS above.")
+        else:
+            self.heat_mhz.setEnabled(True)
+            self.heat_bw.setEnabled(True)
+        self.heat_on = on
+
+    def set_heat_running(self, on: bool):
+        if self.heat_btn.isChecked() != on:
+            self.heat_btn.setChecked(on)
+
+    def heat_feed(self, psd, center: float, fs: float):
+        """The app hands over the newest spectrum row while mapping (it throttles to a few Hz)."""
+        if not self.heat_on or self.heat is None:
+            return
+        r = band_power(psd, center, fs, self.heat.freq, self.heat.bw)
+        if r is None:
+            self.heat_lbl.setText(f"{self.heat.freq / 1e6:.4f} MHz isn't in the band the radio shows "
+                                  f"({(center - fs / 2) / 1e6:.1f}-{(center + fs / 2) / 1e6:.1f} MHz). "
+                                  "Tune near it.")
+            return
+        level, noise = r
+        self._last_level = level
+        fix = self.gps_fix()
+        if fix is None:
+            self.heat_lbl.setText(f"Now {level:.0f} dB ({level - noise:+.0f} dB over the noise). "
+                                  "Waiting for a GPS fix…")
+            return
+        self.heat.add(fix.lat, fix.lon, level, level - noise)
+        sm = self.heat.summary()
+        self.heat_lbl.setText(f"Now {level:.0f} dB ({level - noise:+.0f} over the noise) · {sm['samples']} samples, "
+                              f"{sm['cells']} squares, strongest {sm['max']:.0f} dB")
+        self._draw_heat()
+
+    def _draw_heat(self, force: bool = False):
+        h = self.heat
+        if h is None:
+            return
+        now = time.monotonic()
+        if not force and (h.version == self._heat_drawn or now - self._heat_draw_t < 1.5):
+            return
+        self._heat_drawn, self._heat_draw_t = h.version, now
+        self._js(f"heatSet({json.dumps(h.cells())}, {json.dumps(f'{h.freq / 1e6:.4f} MHz')})")
+
+    def _heat_clear(self):
+        if self.heat is not None:
+            self.heat.clear()
+        self._js("heatClear()")
+        self.heat_lbl.setText("Cleared.")
+
+    def _heat_save(self):
+        if self.heat is None or not self.heat.samples:
+            self.heat_lbl.setText("Nothing to save yet.")
+            return
+        stem = time.strftime("heatmap_%Y%m%d_%H%M%S_") + f"{self.heat.freq / 1e6:.4f}MHz"
+        folder = str(self.settings.value("rec_dir", os.path.expanduser("~")))
+        path, filt = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save heat map", os.path.join(folder, stem + ".csv"),
+            "Samples, CSV (*.csv);;Squares, GeoJSON (*.geojson)")
+        if not path:
+            return
+        try:
+            if path.lower().endswith(".geojson") or "GeoJSON" in filt:
+                self.heat.save_geojson(path)
+            else:
+                self.heat.save_csv(path)
+            self.heat_lbl.setText(f"Saved {path}")
+        except OSError as e:
+            self.heat_lbl.setText(f"Couldn't save: {e}")
+
+    def _heat_load(self):
+        folder = str(self.settings.value("rec_dir", os.path.expanduser("~")))
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open heat map", folder, "Heat map CSV (*.csv)")
+        if path:
+            self.load_heat(path)
+
+    def load_heat(self, path: str):
+        try:
+            h = HeatLogger.load_csv(path, float(self.heat_cell.currentData()))
+        except (OSError, ValueError, KeyError) as e:
+            self.heat_lbl.setText(f"Couldn't open it: {e}")
+            return
+        self.set_heat_running(False)
+        self.heat = h
+        if h.freq:
+            self.heat_mhz.setValue(h.freq / 1e6)
+        self._heat_drawn = -1
+        self._draw_heat(force=True)
+        sm = h.summary()
+        self._js("heatFit()")
+        self.heat_lbl.setText(f"Opened {os.path.basename(path)}: {sm['samples']} samples, {sm['cells']} squares.")
+
+    # ---- Meshtastic --------------------------------------------------------------------
+    def _mesh_clicked(self, row, _col):
+        la, lo = self.mesh_table.item(row, 7), self.mesh_table.item(row, 8)
+        try:
+            self.focus_point(float(la.text()), float(lo.text()))
+        except (AttributeError, ValueError):
+            pass
+
+    def focus_point(self, lat: float, lon: float, zoom: int = 14):
+        self._js(f"focusPoint({lat}, {lon}, {zoom})")
 
     # ------------------------------------------------------------------
     @staticmethod
@@ -216,6 +527,8 @@ class AircraftView(QtWidgets.QWidget):
         self._map_ready = ok
         if ok and self.tracker.home:
             self._js(f"setHome({self.tracker.home[0]}, {self.tracker.home[1]})")
+        if ok and self.heat is not None:
+            self._draw_heat(force=True)
 
     def _js(self, code: str):
         if self.web is not None and self._map_ready:
@@ -270,7 +583,30 @@ class AircraftView(QtWidgets.QWidget):
             self._fill(self.drone_table, DRONE_KEYS, dr, numeric_from=3, text_cols={7, 8})
             if dr:
                 parts.append(f"{len(dr)} drone{'' if len(dr) == 1 else 's'}")
+        if self.mesh is not None:
+            nodes = self.mesh.positions()
+            self._js(f"updateMesh({json.dumps(nodes)})")
+            rows = self._mesh_rows()
+            self._fill(self.mesh_table, MESH_KEYS, rows, numeric_from=4)
+            if rows:
+                parts.append(f"{len(rows)} Meshtastic node{'' if len(rows) == 1 else 's'}")
         self.stats.setText(", ".join(parts) + (f"  {receiver_stats}" if receiver_stats else ""))
+
+    def _mesh_rows(self) -> list[dict]:
+        try:
+            snap = self.mesh.snapshot()
+        except Exception:  # noqa: BLE001
+            return []
+        nodes = snap.get("nodes", []) if isinstance(snap, dict) else snap
+        now = time.time()
+        out = []
+        for n in nodes:
+            heard = n.get("last_heard")
+            out.append({"id": n.get("id"), "name": n.get("long_name") or "", "short": n.get("short_name") or "",
+                        "hw": n.get("hw_model") or "", "battery": n.get("battery"), "snr": n.get("snr"),
+                        "alt": n.get("alt"), "lat": n.get("lat"), "lon": n.get("lon"),
+                        "age": round(now - heard) if isinstance(heard, (int, float)) else None})
+        return out
 
     @staticmethod
     def _fill(table, keys, rows, numeric_from: int, text_cols=frozenset()):

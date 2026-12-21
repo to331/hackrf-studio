@@ -17,3 +17,5 @@ dependencies:
                              # (Windows: tools/fix_qt_dll_conflict.py keeps conda's ICU DLLs from breaking it)
       - pyqtgraph>=0.13.7    # fast spectrum + waterfall plots
       - sounddevice>=0.4.6   # speaker output (bundles PortAudio on Windows)
+      - sgp4>=2.22           # weather satellite pass prediction
+      - pyserial>=3.5        # USB / serial GPS

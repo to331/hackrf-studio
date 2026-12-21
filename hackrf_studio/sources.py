@@ -362,6 +362,8 @@ class SimulatedSource(IQSource):
        2402/2426/2480 MHz  a drone's Remote ID over Bluetooth, 2437 MHz the same over Wi-Fi
                    beacons (it flies circles near `adsb_home`; the pilot stands still)
        5800 and 1280 MHz  analog FPV video (test pattern)
+       137.1 MHz  a Meteor-M weather satellite (LRPT test picture, looping)
+       906.875 MHz  Meshtastic LongFast packets (a node near `adsb_home`: position, name, text)
     The drone signals need the 20 Msps drone modes.
     """
 
@@ -434,6 +436,7 @@ class SimulatedSource(IQSource):
             x = x + self._adsb_bursts(n, fs)
         x = self._extras(x, t, n, fs)
         x = self._drones(x, t, n, fs)
+        x = self._sat_and_lora(x, t, n, fs)
         self.t += n / fs
         return x.astype(np.complex64)
 
@@ -527,6 +530,61 @@ class SimulatedSource(IQSource):
             except Exception:
                 SimulatedSource._VIDEO[key] = None
         return SimulatedSource._VIDEO[key]
+
+    # ---- weather satellite and LoRa ------------------------------------------------
+    LRPT_FREQ = 137.1e6
+    MESH_FREQ = 906.875e6
+    _LRPT: dict = {}
+
+    def _lrpt_loop(self, fs: float):
+        key = round(fs)
+        if key not in SimulatedSource._LRPT:
+            try:
+                from .decoders import lrpt
+                y, xx = np.mgrid[0:64, 0:1568]
+                land = (np.sin(xx / 90.0) * np.cos(y / 11.0) > 0.3)
+                ch = {64: np.where(land, 150, 60).astype(np.uint8) + (xx // 40 % 2 * 20).astype(np.uint8),
+                      65: np.where(land, 190, 40).astype(np.uint8),
+                      66: (120 + 80 * np.sin(xx / 60.0 + y / 7.0)).astype(np.uint8)}
+                SimulatedSource._LRPT[key] = lrpt.lrpt_modulate(ch, fs, mode="72k", snr_db=None, lead_s=0.5,
+                                                               tail_s=0.2, amplitude=0.02)
+            except Exception:
+                SimulatedSource._LRPT[key] = None
+        return SimulatedSource._LRPT[key]
+
+    def _mesh_packet(self, fs_: float, k: int):
+        from .decoders import lora, meshtastic as M
+        lat0, lon0 = self.adsb_home
+        node = 0x5A1D0E01
+        kind = k % 3
+        if kind == 0:
+            pl = M.encode_position(lat0 - 0.004, lon0 + 0.006, alt=190)
+            port = 3
+        elif kind == 1:
+            pl = M.encode_user(M.node_id(node), "Sim Mesh Node", "SIM", hw_model=9)
+            port = 4
+        else:
+            pl = f"Hello from the simulator #{k}".encode()
+            port = 1
+        raw = M.build_packet(node, 0xFFFFFFFF, 0x1000 + k, port, pl)
+        pre = M.PRESETS["LongFast"]
+        return lora.lora_modulate(raw, fs_, pre["sf"], pre["bw"], pre.get("cr", 1), sync_word=0x2B)
+
+    def _sat_and_lora(self, x, t, n, fs):
+        off = self.LRPT_FREQ - self.center_freq
+        if abs(off) < 0.45 * fs and fs <= 4.5e6:
+            loop = self._lrpt_loop(fs)
+            if loop is not None and loop.size:
+                k = int(round(self.t * fs)) % loop.size
+                idx = (k + np.arange(n)) % loop.size if n > loop.size - k else slice(k, k + n)
+                seg = loop[idx]
+                x = x + seg * np.exp(2j * np.pi * off * t).astype(np.complex64)
+        if self._in_band(self.MESH_FREQ, fs):
+            try:
+                x = self._add_bursts(x, t, n, fs, "mesh", self.MESH_FREQ, 4.0, 1.0, self._mesh_packet, -50)
+            except Exception:
+                pass
+        return x
 
     # ---- decoder test signals ----------------------------------------------------
     def _in_band(self, f_abs: float, fs: float) -> bool:

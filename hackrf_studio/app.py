@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import __version__, updater
 from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
+from .alerts_view import AlertsView
 from .audio import AudioOutput
 from .catalog import find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
@@ -25,6 +26,7 @@ from .dsp import MODES
 from .engine import RadioEngine
 from .fpv_view import FpvView
 from .presets_view import Preset, PresetsView
+from .recordings_view import RecordingsView
 from .rfmeter import ChannelPowerScan, PowerTrack
 from .scanner import Channel, Scanner
 from .scanner_view import ScannerView
@@ -66,6 +68,14 @@ class FrequencyBox(QtWidgets.QDoubleSpinBox):
         f.setBold(True)
         self.setFont(f)
         self.setMinimumHeight(36)
+
+
+def _app_data_dir() -> str:
+    """%APPDATA%\\HackRF Studio (where my_frequencies.json lives); orbit data is cached here."""
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    path = os.path.join(base, "HackRF Studio")
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -140,6 +150,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.survey.deviceNeeded.connect(self.on_survey_needs_device)
         self.survey.tuneRequested.connect(self.on_survey_tune)
         self.tabs.addTab(self.survey, "📊 Band survey")
+        self._build_v05_tabs()
         if os.path.isfile(ICON):
             self.setWindowIcon(QtGui.QIcon(ICON))
         self._build_menu()
@@ -460,6 +471,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return ("ais",)
         if e.drones is not None:
             return ("rid", e.drones.plan)
+        if self._extra_kind == "weather" and self._weather_sat is not None:
+            return ("weather", {k: v for k, v in self._weather_sat.items() if not k.startswith("_")})
+        if self._extra_kind == "lora":
+            return ("lora", self.lora.selected_channels())
         if self._fpv_auto is not None:
             return ("fpv_auto",)
         if e.video is not None and self._video_hz is not None:
@@ -501,6 +516,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.start_drones(mode[1])
             elif kind == "fpv_auto":
                 self.fpv_view.set_auto(True)
+            elif kind == "weather":
+                self.start_weather(mode[1])
+            elif kind == "lora":
+                self.start_lora(mode[1])
             elif kind == "video":
                 self.start_video(mode[1])
             else:
@@ -808,6 +827,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def on_preset(self, p: Preset):
         self._fpv_auto_stop()
+        self._stop_extra()
         if p.mode == "ADSB":
             self.aircraft.set_running(True)
             self.start_adsb()
@@ -876,6 +896,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- ADS-B ---------------------------------------------------------------
     def start_adsb(self):
+        self._stop_extra()
         self.tabs.setCurrentWidget(self.aircraft)
         self._stop_drone_modes()
         src = self.engine.source
@@ -926,6 +947,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- AIS (ships) -----------------------------------------------------------
     def start_ais(self):
+        self._stop_extra()
         self.tabs.setCurrentWidget(self.aircraft)
         if self.engine.adsb is not None:
             self.stop_adsb()
@@ -975,6 +997,238 @@ class MainWindow(QtWidgets.QMainWindow):
         self._restore_user_gains()
         self.engine.listening = self.speed_combo.currentData() == 1.0
         self.aircraft.set_ais_running(False)
+
+    # ---- 0.5: weather satellites, LoRa/Meshtastic, alerts, recordings ---------------------------
+    def _build_v05_tabs(self):
+        from .decoders.meshtastic import MeshTracker
+        from .lora_view import LoraView
+        from .weather_view import WeatherView
+        self.mesh_tracker = MeshTracker()
+        self.aircraft.mesh = self.mesh_tracker
+        self.aircraft.freq_getter = lambda: self.engine.listen_freq
+        self._extra_kind = None            # "weather" | "lora" while engine.extra runs
+        self._weather_sat = None
+        self._doppler_t = 0.0
+        self.weather = WeatherView(self.settings, self.aircraft.home, lambda: self.dir_edit.text(), _app_data_dir())
+        self.weather.startRequested.connect(self.start_weather)
+        self.weather.stopRequested.connect(self.stop_weather)
+        self.weather.homeChanged.connect(self._on_weather_home)
+        self.tabs.addTab(self.weather, "🛰 Weather satellites")
+        self.lora = LoraView(self.mesh_tracker, self.settings)
+        self.lora.startRequested.connect(self.start_lora)
+        self.lora.stopRequested.connect(self.stop_lora)
+        self.lora.showOnMap.connect(self._show_on_map)
+        self.tabs.addTab(self.lora, "📡 LoRa / Meshtastic")
+        self.alerts = AlertsView(self.settings)
+        self.alerts.showOnMap.connect(self._show_on_map)
+        self.alerts.notify.connect(self._on_alert)
+        self.alerts.unreadChanged.connect(self._alerts_tab_title)
+        self.tabs.addTab(self.alerts, "🔔 Alerts")
+        self.recordings = RecordingsView(self.settings, lambda: self.dir_edit.text())
+        self.recordings.openIqRequested.connect(self.open_recording)
+        self.tabs.addTab(self.recordings, "🎞 Recordings")
+        self.tray = None
+        if QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QtWidgets.QSystemTrayIcon(QtGui.QIcon(ICON) if os.path.isfile(ICON) else QtGui.QIcon(), self)
+            self.tray.setToolTip("HackRF Studio")
+            self.tray.messageClicked.connect(lambda: (self.showNormal(), self.activateWindow(),
+                                                      self.tabs.setCurrentWidget(self.alerts)))
+
+    def _show_on_map(self, lat: float, lon: float):
+        self.tabs.setCurrentWidget(self.aircraft)
+        self.aircraft.focus_point(lat, lon)
+
+    def _on_weather_home(self, home):
+        if home and self.aircraft.gps.kind == "manual":
+            self.aircraft.lat_edit.setText(f"{home[0]:.5f}")
+            self.aircraft.lon_edit.setText(f"{home[1]:.5f}")
+            self.aircraft.apply_home(quiet=True)
+
+    # alerts
+    def _alerts_tab_title(self, n: int):
+        i = self.tabs.indexOf(self.alerts)
+        self.tabs.setTabText(i, f"🔔 Alerts ({n})" if n else "🔔 Alerts")
+        self.tabs.tabBar().setTabTextColor(i, QtGui.QColor("#ffb74d") if n else QtGui.QColor())
+
+    def _on_alert(self, alert):
+        if self.alerts.sound_enabled():
+            self.alerts.play_sound()
+        if self.alerts.popup_enabled() and self.tray is not None:
+            if not self.tray.isVisible():
+                self.tray.show()
+            self.tray.showMessage(alert.title, alert.detail or alert.what, self.alerts.tray_icon(alert), 8000)
+        self.status(f"🔔 {alert.title}", 10000)
+
+    def _tick_alerts(self):
+        fpv = self._fpv_auto.hits if self._fpv_auto is not None else None
+        self.alerts.check(adsb_tracker=self.tracker, drone_tracker=self.drone_tracker,
+                          ais_tracker=self.engine.decoders.ais, fpv_hits=fpv, home=self.tracker.home)
+        if self.tabs.currentWidget() is self.alerts and self.alerts.unread:
+            self.alerts.mark_read()
+
+    # narrowband receivers on engine.extra (weather satellites, LoRa)
+    def _start_extra(self, kind: str, center: float, fs: float, gains=(32, 30, False)):
+        """Stop whatever else runs and tune the HackRF to `center` at `fs`. Returns the source or None."""
+        self._stop_other_modes("")
+        self._stop_extra()
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            return src
+        self.rate_combo.blockSignals(True)
+        i = self.rate_combo.findData(fs)
+        if i >= 0:
+            self.rate_combo.setCurrentIndex(i)
+        self.rate_combo.blockSignals(False)
+        if src is None:
+            self.engine.listen_freq = center
+            self._sim_cap = max(4e6, fs)
+            try:
+                self.start_btn.setChecked(True)
+            finally:
+                self._sim_cap = 4e6
+            src = self.engine.source
+            if src is None:
+                return None
+        if src.sample_rate != fs and src.can_set_rate:
+            self.engine.set_sample_rate(fs)
+            src.sample_rate = fs
+        if src.can_tune:
+            self.engine.set_center_freq(center)
+            src.center_freq = center
+        self.engine.set_baseband_filter(None)
+        if isinstance(src, HackRFSource) and gains:
+            self._mode_gains(*gains)
+        self.engine.listening = False
+        self.audio.clear()
+        self.freq_box.blockSignals(True)
+        self.freq_box.setValue(center / 1e6)
+        self.freq_box.blockSignals(False)
+        self.engine.listen_freq = center
+        self._extra_kind = kind
+        self._sync_view()
+        return src
+
+    def _stop_extra(self):
+        kind, rx = self._extra_kind, self.engine.extra
+        if kind is None and rx is None:
+            return
+        self.engine.extra = None
+        self._extra_kind = None
+        if kind == "weather":
+            try:
+                self.weather.finish(rx)
+            except Exception as e:  # noqa: BLE001
+                self.status(f"Couldn't save the weather pictures: {e}", 10000)
+            self._weather_sat = None
+            self.weather.set_running(None)
+        elif kind == "lora":
+            if rx is not None:
+                for f in rx.take_frames():
+                    self.mesh_tracker.handle(f)
+            self.lora.set_running(False)
+        if rx is not None:
+            try:
+                rx.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._restore_user_gains()
+        self.engine.listening = self.speed_combo.currentData() == 1.0
+
+    # weather satellites (Meteor LRPT)
+    WX_RATE = 2e6
+    WX_OFFSET = 250e3        # the satellite sits this far above the HackRF's centre (away from the DC spike)
+
+    def start_weather(self, sat):
+        from .decoders.lrpt import LrptReceiver
+        f = float(sat.get("freq_hz", 137.1e6))
+        src = self._start_extra("weather", f - self.WX_OFFSET, self.WX_RATE, gains=(32, 30, False))
+        if src is None:
+            self.weather.set_running(None)
+            return
+        offset = f - src.center_freq
+        dop = self.weather.doppler_for(sat)
+        try:
+            rx = LrptReceiver(src.sample_rate, offset + dop, mode=str(sat.get("lrpt_mode", "auto")))
+        except Exception as e:  # noqa: BLE001
+            self._extra_kind = None
+            QtWidgets.QMessageBox.warning(self, "Weather satellites", f"Couldn't start the picture decoder:\n{e}")
+            self.weather.set_running(None)
+            return
+        self._weather_sat = dict(sat, _offset=offset)
+        self.engine.extra = rx
+        self.weather.set_running(sat)
+        self.status(f"Receiving {sat.get('name', 'the satellite')} on {f / 1e6:.3f} MHz. The picture builds up "
+                    "while it's above the horizon.", 10000)
+
+    def stop_weather(self):
+        if self._extra_kind == "weather":
+            self._stop_extra()
+        else:
+            self.weather.set_running(None)
+
+    def _tick_weather(self):
+        rx = self.engine.extra
+        if rx is None or self._extra_kind != "weather":
+            return
+        now = time.monotonic()
+        if now - self._doppler_t >= 1.0 and self._weather_sat is not None:
+            self._doppler_t = now
+            try:
+                rx.set_offset(self._weather_sat["_offset"] + self.weather.doppler_for(self._weather_sat))
+            except Exception:  # noqa: BLE001
+                pass
+        self.weather.update_from(rx)
+
+    # LoRa / Meshtastic
+    def start_lora(self, chans):
+        from .decoders import lora as L
+        try:
+            center, fs, planned = L.plan_tuning(list(chans), SAMPLE_RATES)
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "LoRa", f"Those channels don't fit in one tuning: {e}")
+            self.lora.set_running(False)
+            return
+        src = self._start_extra("lora", center, fs, gains=(32, 30, False))
+        if src is None:
+            self.lora.set_running(False)
+            return
+        if isinstance(src, FileSource):
+            for ch in planned:
+                ch["freq_offset"] = ch.get("freq", center + ch["freq_offset"]) - src.center_freq
+            fs = src.sample_rate
+        try:
+            rx = L.LoraReceiver(fs, planned)
+        except Exception as e:  # noqa: BLE001
+            self._extra_kind = None
+            QtWidgets.QMessageBox.warning(self, "LoRa", f"Couldn't start the LoRa receiver:\n{e}")
+            self.lora.set_running(False)
+            return
+        self.engine.extra = rx
+        self.lora.set_running(True)
+        names = ", ".join(c.get("label", "") for c in planned)
+        self.status(f"LoRa receiver running: {names}. Meshtastic nodes beacon every few minutes to hours, "
+                    "so give it time.", 10000)
+
+    def stop_lora(self):
+        if self._extra_kind == "lora":
+            self._stop_extra()
+        else:
+            self.lora.set_running(False)
+
+    def _tick_lora(self):
+        rx = self.engine.extra
+        if rx is None or self._extra_kind != "lora":
+            return
+        for f in rx.take_frames():
+            try:
+                self.mesh_tracker.handle(f)
+            except Exception as e:  # noqa: BLE001
+                self.status(f"LoRa packet not understood: {e}", 5000)
+        self.lora.refresh(rx.stats())
+
+    # recordings tab -> playback
+    def open_recording(self, path: str):
+        self.on_open_file(path)
 
     # ---- 20 Msps drone modes: Remote ID, FPV video, channel scan, strength tracker ------------
     def _ensure_wide(self, center: float):
@@ -1051,6 +1305,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.survey.stop()
         if self.finder.is_running():
             self.finder.stop()
+        if keep != "extra":
+            self._stop_extra()
         self._stop_drone_modes(leave=False, keep=keep)
 
     # Remote ID
@@ -1366,6 +1622,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- scanner ---------------------------------------------------------------
     def start_scan(self, sc: Scanner):
+        self._stop_extra()
         src = self.engine.source
         if isinstance(src, FileSource):
             QtWidgets.QMessageBox.information(self, "Scanner", "Close the recording to scan with the HackRF.")
@@ -1570,12 +1827,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 b.setChecked(False)
 
     # ---- playback ----------------------------------------------------------
-    def on_open_file(self):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open IQ recording", self.dir_edit.text(),
-            "IQ recordings (*.sigmf-meta *.sigmf-data *.cs8 *.cf32 *.cfile *.iq *.bin *.raw);;All files (*)")
+    def on_open_file(self, path: str | None = None):
+        if not path:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Open IQ recording", self.dir_edit.text(),
+                "IQ recordings (*.sigmf-meta *.sigmf-data *.cs8 *.cf32 *.cfile *.iq *.bin *.raw);;All files (*)")
         if not path:
             return
+        self._stop_extra()
         info = inspect_file(path)
         if info is None:
             info = self._ask_raw_params(path)
@@ -1766,8 +2025,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._ticks += 1
         self._tick_drone_modes()
+        if self._extra_kind is not None and self._ticks % 10 == 0:
+            self._tick_weather() if self._extra_kind == "weather" else self._tick_lora()
+        if self._ticks % 30 == 0:
+            self._tick_alerts()
         if self._ticks % 15 == 0 and (e.adsb is not None or e.ais is not None or e.drones is not None
-                                      or self.tabs.currentWidget() is self.aircraft):
+                                      or self._extra_kind == "lora" or self.tabs.currentWidget() is self.aircraft):
             stats = ""
             if e.adsb is not None and e.adsb.demod is not None:
                 d = e.adsb.demod
@@ -1778,6 +2041,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 stats += f" | {e.decoders.ais.total_msgs} AIS msgs"
             if e.drones is not None:
                 stats += f" | {self.drone_tracker.total_msgs} Remote ID msgs"
+            if self._extra_kind == "lora":
+                stats += f" | {len(self.mesh_tracker.nodes)} Meshtastic nodes"
             self.aircraft.refresh(stats)
         events = e.decoders.take_events()
         if events:
@@ -1800,6 +2065,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if (self.view.center, self.view.rate) != (e.source.center_freq, e.source.sample_rate):
                 self._sync_view()
             self.view.push(spectra)
+            if self.aircraft.heat_on and self._ticks % 15 == 0:
+                self.aircraft.heat_feed(spectra[-1], e.source.center_freq, e.source.sample_rate)
         self.meter.setValue(int(max(-120, min(0, e.signal_level_db))))
         self._auto_gain()
         self._check_drops()
@@ -1828,6 +2095,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.pause_btn.setChecked(True)
 
     def closeEvent(self, ev):
+        self._stop_extra()
+        self.aircraft.gps.stop()
+        if self.tray is not None:
+            self.tray.hide()
         self.survey.stop()
         self.finder.stop()
         self.fpv_view.close_recording()

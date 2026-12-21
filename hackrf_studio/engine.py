@@ -41,6 +41,8 @@ class RadioEngine:
         self.video = None    # fpv.VideoDecoder while the FPV video viewer runs
         self.tool = None     # another radio-thread helper with step(engine, src, iq): FPV channel
                              # scan or the signal finder's strength meter (rfmeter.py)
+        self.extra = None    # a narrowband receiver with process(iq) and gap(): weather satellite
+                             # pictures (decoders/lrpt.py) or LoRa/Meshtastic (decoders/lora.py)
         self.decoders = DecoderHub()
         self.iq_rec: IQRecorder | None = None
         self.wav_rec: WavRecorder | None = None
@@ -233,6 +235,16 @@ class RadioEngine:
                 traceback.print_exc()
                 self.video = None
                 self.hook_error = f"Video decoder stopped: {type(e).__name__}: {e}"
+        extra = self.extra
+        if extra is not None:
+            try:
+                if gap or src.center_freq != center:
+                    extra.gap()
+                extra.process(iq)
+            except Exception as e:
+                traceback.print_exc()
+                self.extra = None
+                self.hook_error = f"{type(extra).__name__} stopped: {type(e).__name__}: {e}"
         tool = self.tool
         if tool is not None:
             try:
@@ -300,7 +312,8 @@ class RadioEngine:
                 scanner = self.scanner
                 if scanner is not None:
                     scanner.step(self, src, iq)
-                if self.drones is not None or self.video is not None or self.tool is not None:
+                if (self.drones is not None or self.video is not None or self.tool is not None
+                        or self.extra is not None):
                     self._run_hooks(src, iq, fs, center, gap)
                 now = time.monotonic()
                 if now - last_psd >= 1.0 / self.fps:

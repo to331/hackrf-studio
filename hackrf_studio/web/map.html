@@ -21,6 +21,13 @@
   .drone svg { width: 30px; height: 30px; filter: drop-shadow(0 0 2px #000); }
   .pilot { width: 16px; height: 16px; border-radius: 8px; background: #ffca28; border: 2px solid #111;
            box-shadow: 0 0 3px #000; font: bold 10px/16px sans-serif; color: #111; text-align: center; }
+  .mesh { width: 14px; height: 14px; transform: rotate(45deg); background: #ab47bc; border: 2px solid #111;
+          box-shadow: 0 0 3px #000; }
+  .me { width: 14px; height: 14px; border-radius: 7px; background: #29b6f6; border: 3px solid #fff;
+        box-shadow: 0 0 6px #29b6f6; }
+  .legend { background: rgba(20,20,22,.8); color: #ddd; font: 11px sans-serif; padding: 4px 8px; border-radius: 4px; }
+  .legend .bar { width: 160px; height: 10px; margin: 3px 0;
+                 background: linear-gradient(to right, #2c7bb6, #abd9e9, #ffffbf, #fdae61, #d7191c); }
   #info { position: absolute; z-index: 1000; bottom: 8px; left: 8px; color: #ddd;
           background: rgba(20,20,22,.75); font: 12px sans-serif; padding: 4px 8px; border-radius: 4px; }
 </style>
@@ -45,9 +52,12 @@ const aircraftLayer = L.layerGroup().addTo(map);
 const shipLayer = L.layerGroup().addTo(map);
 const aprsLayer = L.layerGroup().addTo(map);
 const droneLayer = L.layerGroup().addTo(map);
+const meshLayer = L.layerGroup().addTo(map);
+const heatLayer = L.layerGroup().addTo(map);
 L.control.layers({ 'Dark': dark, 'Streets': streets, 'Satellite': satellite, 'OpenStreetMap': osm },
                  { 'Aircraft': aircraftLayer, 'Ships (AIS)': shipLayer, 'APRS stations': aprsLayer,
-                   'Drones (Remote ID)': droneLayer }).addTo(map);
+                   'Drones (Remote ID)': droneLayer, 'Meshtastic nodes (LoRa)': meshLayer,
+                   'Signal heat map': heatLayer }).addTo(map);
 L.control.scale({ imperial: true, metric: true }).addTo(map);
 
 // names and comments come off the air: never insert them as HTML
@@ -319,6 +329,97 @@ function setHome(lat, lon) {
   }
   map.setView([lat, lon], 8);
   fitted = true;
+}
+
+// ---- live position (GPS) ------------------------------------------------------
+let meMarker = null, meAcc = null;
+function moveHome(lat, lon, acc, follow) {
+  if (!homeMarker) { setHome(lat, lon); }
+  else {
+    homeMarker.setLatLng([lat, lon]);
+    rings.forEach(r => r.setLatLng([lat, lon]));
+  }
+  if (!meMarker) {
+    meMarker = L.marker([lat, lon], { icon: L.divIcon({ html: '<div class="me"></div>', className: '',
+      iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 1000 }).addTo(map).bindTooltip('You (GPS)');
+  } else meMarker.setLatLng([lat, lon]);
+  if (acc != null && acc > 0) {
+    if (!meAcc) meAcc = L.circle([lat, lon], { radius: acc, color: '#29b6f6', weight: 1, opacity: .5, fillOpacity: .08 }).addTo(map);
+    else { meAcc.setLatLng([lat, lon]); meAcc.setRadius(acc); }
+  }
+  if (follow) map.panTo([lat, lon], { animate: false });
+}
+function focusPoint(lat, lon, zoom) { map.setView([lat, lon], Math.max(map.getZoom(), zoom || 14)); }
+
+// ---- Meshtastic nodes ----------------------------------------------------------
+const meshNodes = {};
+function updateMesh(list) {
+  const seen = new Set();
+  for (const n of list) {
+    if (n.lat == null) continue;
+    seen.add(n.id);
+    const ago = n.last_heard ? Math.round(Date.now() / 1000 - n.last_heard) : null;
+    const tip = `<b>${esc(n.name)}</b> ${esc(n.id)}<br>${n.alt != null ? Math.round(n.alt) + ' m, ' : ''}` +
+                `${n.snr != null ? 'SNR ' + n.snr.toFixed(1) + ' dB, ' : ''}${ago != null ? 'heard ' + ago + ' s ago' : ''}`;
+    let m = meshNodes[n.id];
+    if (!m) {
+      m = L.marker([n.lat, n.lon], { icon: L.divIcon({ html: '<div class="mesh"></div>', className: '',
+        iconSize: [14, 14], iconAnchor: [7, 7] }) }).addTo(meshLayer);
+      m.bindTooltip('', { className: 'lbl', direction: 'right', offset: [8, 0] });
+      meshNodes[n.id] = m;
+    }
+    m.setLatLng([n.lat, n.lon]);
+    m.setTooltipContent(tip);
+  }
+  for (const k of Object.keys(meshNodes)) {
+    if (!seen.has(k)) { meshLayer.removeLayer(meshNodes[k]); delete meshNodes[k]; }
+  }
+  fitOnce(list);
+}
+
+// ---- signal strength heat map -------------------------------------------------
+let heatLegend = null;
+const heatColors = [[44, 123, 182], [171, 217, 233], [255, 255, 191], [253, 174, 97], [215, 25, 28]];
+function heatColor(t) {
+  t = Math.max(0, Math.min(1, t)) * (heatColors.length - 1);
+  const i = Math.min(Math.floor(t), heatColors.length - 2), f = t - i;
+  const a = heatColors[i], b = heatColors[i + 1];
+  return `rgb(${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)})`;
+}
+function heatClear() {
+  heatLayer.clearLayers();
+  if (heatLegend) { map.removeControl(heatLegend); heatLegend = null; }
+}
+function heatSet(cells, what) {
+  heatLayer.clearLayers();
+  if (!cells.length) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const c of cells) { lo = Math.min(lo, c.db); hi = Math.max(hi, c.db); }
+  const span = Math.max(hi - lo, 1);
+  for (const c of cells) {
+    const col = heatColor((c.db - lo) / span);
+    L.rectangle([[c.b[0], c.b[1]], [c.b[2], c.b[3]]], { stroke: false, fillColor: col, fillOpacity: .65 })
+      .bindTooltip(`${c.db.toFixed(1)} dB (${c.above >= 0 ? '+' : ''}${c.above.toFixed(0)} over the noise), ` +
+                   `max ${c.max.toFixed(1)} dB, ${c.n} sample${c.n == 1 ? '' : 's'}`)
+      .addTo(heatLayer);
+  }
+  if (heatLegend) map.removeControl(heatLegend);
+  heatLegend = L.control({ position: 'bottomright' });
+  heatLegend.onAdd = () => {
+    const d = L.DomUtil.create('div', 'legend');
+    d.innerHTML = `${esc(what)}<div class="bar"></div>${lo.toFixed(0)} dB<span style="float:right">${hi.toFixed(0)} dB</span>`;
+    return d;
+  };
+  heatLegend.addTo(map);
+}
+function heatFit() {
+  const b = [];
+  heatLayer.eachLayer(l => b.push(l.getBounds()));
+  if (b.length) {
+    let bb = b[0];
+    b.forEach(x => bb = bb.extend(x));
+    map.fitBounds(bb, { padding: [40, 40], maxZoom: 18 });
+  }
 }
 
 function focusAircraft(icao) {

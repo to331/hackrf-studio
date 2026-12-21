@@ -92,6 +92,27 @@ def _self_test(out_path: str) -> int:
         assert ble.ADV_CHANNELS and hasattr(wifi, "WifiReceiver") and fpv.BANDS and avi.MjpegAviWriter
         return f"Remote ID, Bluetooth, Wi-Fi, FPV video ({sum(len(c) for c in fpv.BANDS.values())} channels)"
 
+    def v05():
+        import numpy as np
+        from hackrf_studio import satpass
+        from hackrf_studio.decoders import lora, lrpt, meshtastic as M
+        from hackrf_studio.heatmap import HeatLogger
+        from hackrf_studio.gps import NmeaParser
+        assert satpass.have_sgp4(), "sgp4 missing"
+        ch = {64: np.full((8, 1568), 100, np.uint8)}
+        assert lrpt.lrpt_modulate(ch, 2e6, snr_db=None, lead_s=0.1, tail_s=0.1).size > 0
+        raw = M.build_packet(1, 0xFFFFFFFF, 7, 1, b"hi")
+        assert M.decode_packet(raw)["text"] == "hi"
+        assert lora.LoraReceiver(2e6, [{"freq_offset": 3e5, "sf": 11, "bw": 250e3, "label": "t"}], threaded=False)
+        assert NmeaParser().feed("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+        HeatLogger(1e8, 2e5).add(1.0, 2.0, -40.0)
+        try:
+            import serial
+            gps = f"pyserial {serial.VERSION}"
+        except ImportError:
+            gps = "no pyserial"
+        return f"weather satellites, LoRa/Meshtastic, GPS ({gps}), heat map"
+
     def sweep():
         from hackrf_studio.survey import find_hackrf_sweep
         p = find_hackrf_sweep()
@@ -115,6 +136,7 @@ def _self_test(out_path: str) -> int:
     check("ADS-B decoder", adsb)
     check("decoders", decoders)
     check("drones and FPV video", drones)
+    check("0.5 features", v05)
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)
