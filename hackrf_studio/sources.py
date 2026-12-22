@@ -201,8 +201,13 @@ class SoapySource(IQSource):
         finally:
             dev, self.dev = self.dev, None
             if dev is not None:
+                # SoapySDR's own close() marks the device closed, so its __del__ won't unmake it a
+                # second time ("unmake() unknown device"); older bindings only have unmake().
                 try:
-                    self._soapy.Device.unmake(dev)
+                    if hasattr(dev, "close"):
+                        dev.close()
+                    else:
+                        self._soapy.Device.unmake(dev)
                 except Exception:
                     pass
 
@@ -211,7 +216,8 @@ class SoapySource(IQSource):
             self._buf = np.zeros(n, np.complex64)
         got = 0
         out = np.empty(n, np.complex64)
-        deadline = time.monotonic() + 1.0
+        deadline = time.monotonic() + 2.0
+        restarted = False
         while got < n:
             sr = self.dev.readStream(self.stream, [self._buf], n - got, timeoutUs=200_000)
             if sr.ret > 0:
@@ -222,7 +228,17 @@ class SoapySource(IQSource):
                 continue
             elif sr.ret == self._soapy.SOAPY_SDR_TIMEOUT:
                 if time.monotonic() > deadline:
-                    raise SourceError(f"The {self.name} stopped sending samples (timeout).")
+                    if restarted:
+                        raise SourceError(f"The {self.name} stopped sending samples (timeout).")
+                    # a USB hiccup: restart the stream once before giving up
+                    restarted = True
+                    self.restarts = getattr(self, "restarts", 0) + 1
+                    try:
+                        self.stop()
+                        self.start()
+                    except Exception as e:  # noqa: BLE001
+                        raise SourceError(f"The {self.name} stopped sending samples and couldn't restart ({e}).")
+                    deadline = time.monotonic() + 2.0
             else:
                 raise SourceError(f"readStream error {sr.ret}")
         return out

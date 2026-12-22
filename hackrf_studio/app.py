@@ -221,7 +221,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.reset_btn.setToolTip("Reset radio: closes and reopens the HackRF with the default gains\n"
                                   "(LNA 16, VGA 20, amp off) and picks up where it was\n"
                                   "(ADS-B, AIS, Remote ID, FPV video…). Use it if anything gets stuck.")
-        self.reset_btn.clicked.connect(self.on_reset_radio)
+        self.reset_btn.clicked.connect(lambda: self.on_reset_radio())
         row.addWidget(self.start_btn)
         row.addWidget(self.reset_btn)
         row.addWidget(self.open_btn)
@@ -530,8 +530,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return ("video", self._video_hz)
         return ("listen", self.engine.listen_freq)
 
-    def on_reset_radio(self):
-        """Close the HackRF, put the default gains back and start again where we were."""
+    def on_reset_radio(self, keep_gains: bool = False, delay_ms: int = 700, quiet: bool = False):
+        """Close the HackRF, put the default gains back and start again where we were.
+        keep_gains: the automatic recovery after a stall keeps the user's gains."""
         if self._file_src() is not None:
             self.status("Reset radio works on the HackRF; close the recording first.")
             return
@@ -542,8 +543,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.engine.scanner is not None:
             self.stop_scan()
         self.start_btn.setChecked(False)          # stops the engine and releases the HackRF
-        self._user_gains = None
-        self._set_gains(16, 20, False)
+        if not keep_gains:
+            self._user_gains = None
+            self._set_gains(16, 20, False)
         self._ovl_since = None
         self._gain_hold_until = 0.0
         self._drops = (None, 0, 0.0)
@@ -581,9 +583,28 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.start_btn.setChecked(True)
                 if self.engine.source is not None:
                     self.tune(mode[1], recenter=True)
-            if self.engine.source is not None:
+            if self.engine.source is not None and not quiet:
                 self.status("Radio reset: HackRF reopened with default gains (LNA 16, VGA 20, amp off).", 8000)
-        QtCore.QTimer.singleShot(700, again)     # give the USB device a moment to close
+            elif self.engine.source is not None:
+                self.status("The HackRF is back: picked up where it was.", 8000)
+        QtCore.QTimer.singleShot(delay_ms, again)     # give the USB device a moment to close
+
+    def _auto_recover(self, msg: str) -> bool:
+        """A HackRF that stops sending samples (USB hiccup) is reopened automatically, up to 3 times
+        in 2 minutes with a growing pause; returns True while a recovery is under way."""
+        if "stopped sending samples" not in msg or self._file_src() is not None:
+            return False
+        now = time.monotonic()
+        tries = [t for t in getattr(self, "_recover_times", []) if now - t < 120]
+        if len(tries) >= 3:
+            self._recover_times = []
+            return False
+        tries.append(now)
+        self._recover_times = tries
+        wait = (1000, 3000, 6000)[len(tries) - 1]
+        self.status(f"The HackRF stopped sending samples: reopening it (try {len(tries)} of 3)…", wait + 4000)
+        self.on_reset_radio(keep_gains=True, delay_ms=wait, quiet=True)
+        return True
 
     # settings that survive "Restore default settings"
     KEEP_ON_RESTORE = ("last_update_check",)
@@ -3241,8 +3262,14 @@ class MainWindow(QtWidgets.QMainWindow):
         e = self.engine
         if e.error:
             msg, e.error = e.error, None
+            if self._auto_recover(msg):
+                return
             self._stop_recordings()
             self.start_btn.setChecked(False)
+            if "stopped sending samples" in msg:
+                msg += ("\n\nThe HackRF stalled several times in a row. Try: plug it straight into a USB port "
+                        "on the computer (not a hub or front-panel port), use a shorter cable, close any other "
+                        "program using it (GNU Radio, SDR#, the Digital TV tab), then press Start.")
             QtWidgets.QMessageBox.warning(self, "Radio stopped", msg)
             return
         self._ticks += 1
