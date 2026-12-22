@@ -2171,6 +2171,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._remote_presets()
         self.audio.tap = lambda a, r: self.remote is not None and self.remote.push_audio(a, r)
+        self.remote_view.pair_code = self.remote.new_pair_code
         self.remote_view.set_running(True, self.remote.urls())
 
     def stop_remote(self):
@@ -2180,6 +2181,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.remote.stop()
             finally:
                 self.remote = None
+        self.remote_view.pair_code = None
         self.remote_view.set_running(False, [])
 
     def _remote_presets(self):

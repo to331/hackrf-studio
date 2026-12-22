@@ -896,6 +896,23 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                       f"Max-Age={int(self.remote.SESSION_TTL)}")
             return self._json(200, {"ok": True, "control": self.remote.allow_control},
                               {"Set-Cookie": cookie})
+        if path == "/api/pair":
+            try:
+                code = json.loads(body.decode("utf-8")).get("pair")
+            except (ValueError, AttributeError, UnicodeDecodeError):
+                code = None
+            if not isinstance(code, str):
+                return self._json(400, {"ok": False, "error": "bad request"})
+            ok, wait, token = self.remote._pair(self.client_address[0], code)
+            if wait:
+                return self._json(429, {"ok": False, "error": "too many attempts", "retry": wait},
+                                  {"Retry-After": str(int(math.ceil(wait)))})
+            if not ok:
+                return self._json(403, {"ok": False, "error": "pairing code used or expired"})
+            cookie = (f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                      f"Max-Age={int(self.remote.SESSION_TTL)}")
+            return self._json(200, {"ok": True, "control": self.remote.allow_control},
+                              {"Set-Cookie": cookie})
         if path == "/api/logout":
             self.remote._logout(self._token())
             return self._json(200, {"ok": True},
@@ -1221,6 +1238,25 @@ class RemoteServer:
         with self._lock:
             exp = self._sessions.get(token)
             return exp is not None and exp > time.monotonic()
+
+    PAIR_TTL = 600.0
+
+    def new_pair_code(self) -> str:
+        """A one-time code for the setup QR (scan = open + log in). Valid 10 minutes, works once;
+        a new code replaces the old one."""
+        with self._lock:
+            self._pair_code = (secrets.token_urlsafe(18), time.monotonic() + self.PAIR_TTL)
+            return self._pair_code[0]
+
+    def _pair(self, ip: str, code: str) -> tuple[bool, float, str | None]:
+        cur = getattr(self, "_pair_code", None)
+        now = time.monotonic()
+        if cur and now < cur[1] and hmac.compare_digest(code.encode("utf-8"), cur[0].encode("utf-8")):
+            with self._lock:
+                self._pair_code = None                   # single use
+            return self._login(ip, self.pin)
+        # a wrong or stale code counts as a failed login (same lockout rules)
+        return self._login(ip, "\x00" + secrets.token_hex(8))
 
     def _login(self, ip: str, pin: str) -> tuple[bool, float, str | None]:
         """(ok, seconds to wait if locked out, session token)."""

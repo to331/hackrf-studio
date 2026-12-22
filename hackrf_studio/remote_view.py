@@ -125,8 +125,25 @@ class RemoteView(QtWidgets.QWidget):
         self.qr = QtWidgets.QLabel()
         self.qr.setFixedSize(260, 260)
         self.qr.setAlignment(QtCore.Qt.AlignCenter)
-        self.qr.setToolTip("Scan with the phone's camera")
-        mid.addWidget(self.qr)
+        self.qr.setToolTip("Scan with the phone's camera: it opens the remote and logs in (one use, 10 minutes)")
+        qcol = QtWidgets.QVBoxLayout()
+        qcol.addWidget(self.qr)
+        self.qr_lbl = QtWidgets.QLabel("")
+        self.qr_lbl.setWordWrap(True)
+        self.qr_lbl.setAlignment(QtCore.Qt.AlignCenter)
+        self.qr_lbl.setMaximumWidth(260)
+        qcol.addWidget(self.qr_lbl)
+        self.qr_new = QtWidgets.QPushButton("New pairing code")
+        self.qr_new.setToolTip("Each code works once; press for another phone")
+        self.qr_new.clicked.connect(lambda: self._show_qr(self.url_list.currentItem().text()
+                                                          if self.url_list.currentItem() else ""))
+        qcol.addWidget(self.qr_new)
+        mid.addLayout(qcol)
+        self.pair_code = None            # callable -> one-time code, set by the app while the server runs
+        self._qr_timer = QtCore.QTimer(self)
+        self._qr_timer.setInterval(9 * 60 * 1000)
+        self._qr_timer.timeout.connect(lambda: self._show_qr(self.url_list.currentItem().text()
+                                                             if self.url_list.currentItem() else ""))
         v.addLayout(mid)
 
         self.error_lbl = QtWidgets.QLabel("")
@@ -231,9 +248,16 @@ class RemoteView(QtWidgets.QWidget):
 
     def _show_qr(self, url: str):
         if url:
-            self.qr.setPixmap(qr_pixmap(url, scale=max(2, 250 // (len(qr_matrix(url)) + 8))))
+            code = self.pair_code() if callable(self.pair_code) else None
+            text = f"{url}#pair={code}" if code else url
+            self.qr.setPixmap(qr_pixmap(text, scale=max(2, 250 // (len(qr_matrix(text)) + 8))))
+            self.qr_lbl.setText("Scan with your phone's camera: it opens the remote and logs in. "
+                                "Each code works once, for 10 minutes." if code else "Scan to open the remote.")
+            self._qr_timer.start()
         else:
             self.qr.clear()
+            self.qr_lbl.setText("")
+            self._qr_timer.stop()
 
     def _copy_url(self):
         item = self.url_list.currentItem()

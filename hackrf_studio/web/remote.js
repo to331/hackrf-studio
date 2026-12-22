@@ -36,6 +36,21 @@
 
   // ------------------------------------------------------------ login
   async function checkSession() {
+    // scanned the setup QR: http://pc:port/#pair=CODE logs in once without typing the PIN
+    const m = /[#&]pair=([A-Za-z0-9_-]+)/.exec(location.hash || '');
+    if (m) {
+      history.replaceState(null, '', location.pathname + location.search);
+      try {
+        const r = await fetch('/api/pair', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pair: m[1] }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) { enter(j.control); return; }
+        showLogin('That QR code was already used or has expired: type the PIN, or scan the new code on the PC.');
+        return;
+      } catch (e) { /* fall through to the normal check */ }
+    }
     try {
       const r = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
       if (r.ok) { const j = await r.json(); enter(j.control); return; }

@@ -235,6 +235,28 @@ def test_login_wrong_and_right():
         srv.stop()
 
 
+def test_qr_pairing_code_logs_in_once():
+    srv = make_server()
+    try:
+        code = srv.new_pair_code()
+        st, h, body = request(srv, "POST", "/api/pair", json.dumps({"pair": code}),
+                              {"Content-Type": "application/json"})
+        assert st == 200 and json.loads(body)["ok"] and "set-cookie" in h
+        st, h, _ = request(srv, "POST", "/api/pair", json.dumps({"pair": code}),
+                           {"Content-Type": "application/json"})
+        assert st == 403 and "set-cookie" not in h            # single use
+        srv.new_pair_code()
+        st, _, _ = request(srv, "POST", "/api/pair", json.dumps({"pair": code}),
+                           {"Content-Type": "application/json"})
+        assert st in (403, 429)                                # an old code never works
+        srv._pair_code = ("abc", 0.0)                          # expired
+        st, _, _ = request(srv, "POST", "/api/pair", json.dumps({"pair": "abc"}),
+                           {"Content-Type": "application/json"})
+        assert st in (403, 429)
+    finally:
+        srv.stop()
+
+
 def test_login_rate_limit():
     srv = make_server()
     try:
