@@ -17,7 +17,7 @@ from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
 from .audio import AudioOutput
-from . import accel, edition, skins
+from . import accel, edition, skins, styles
 from .catalog import TAB_MODES, find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
 from .decoders.hub import auto_decoders
@@ -180,7 +180,10 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(4000, lambda: self.check_updates(quiet=True))
 
         self._start_gpu()
-        self.set_skin(self.settings.value("skin", skins.DEFAULT))
+        if (self.settings.value("style", styles.DEFAULT) != styles.DEFAULT
+                and self.settings.value("window_state") is None):
+            self.apply_style_layout()
+        self.apply_look()
         if edition.IS_GPU and updater.is_frozen() and not self.settings.value("gpu_shortcuts_asked", False, type=bool):
             QtCore.QTimer.singleShot(1500, self._offer_shortcuts)
 
@@ -459,20 +462,9 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addAction("Restore default settings…", self.on_restore_defaults)
         t.addSeparator()
         t.addAction("GPU acceleration…", self.on_gpu_dialog)
+        self._build_look_menus(mb)
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
-        sk = h.addMenu("Skin")
-        self._skin_group = QtGui.QActionGroup(self)
-        cur = self.settings.value("skin", skins.DEFAULT)
-        for sk_ in skins.SKINS:
-            act = sk.addAction(sk_.name)
-            act.setCheckable(True)
-            act.setChecked(sk_.key == cur)
-            act.setToolTip(sk_.blurb)
-            act.setData(sk_.key)
-            self._skin_group.addAction(act)
-            act.triggered.connect(lambda _c=False, k=sk_.key: self.set_skin(k))
-        sk.setToolTipsVisible(True)
         h.addAction("Release notes on GitHub", lambda: QtGui.QDesktopServices.openUrl(
             QtCore.QUrl(updater.RELEASES_PAGE)))
         h.addSeparator()
@@ -612,12 +604,113 @@ class MainWindow(QtWidgets.QMainWindow):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return sys.executable, ["-m", "hackrf_studio"] + sys.argv[1:], root
 
-    # ---- skins -------------------------------------------------------------------
+    # ---- look: Skins (colours), Text (font, size), Style (layout) ------------------
+    def _build_look_menus(self, mb):
+        self._look_groups = {}
+
+        def group(m, setting, default, items, slot, prefix=""):
+            g = QtGui.QActionGroup(self)
+            cur = self.settings.value(setting, default)
+            for key, name, tip in items:
+                act = m.addAction(prefix + name)
+                act.setCheckable(True)
+                act.setChecked(key == cur)
+                act.setToolTip(tip)
+                act.setData(key)
+                g.addAction(act)
+                act.triggered.connect(lambda _c=False, k=key: slot(k))
+            self._look_groups[setting] = g
+
+        m = mb.addMenu("S&kins")
+        m.setToolTipsVisible(True)
+        group(m, "skin", skins.DEFAULT, [(x.key, x.name, x.blurb) for x in skins.SKINS], self.set_skin)
+        m = mb.addMenu("Te&xt")
+        group(m, "text_font", "style", [(k, n, "") for k, n in styles.FONTS], self.set_text_font)
+        m.addSeparator()
+        group(m, "text_size", "normal", [(k, n, "") for k, n, _d in styles.SIZES], self.set_text_size, "Size: ")
+        m = mb.addMenu("St&yle")
+        m.setToolTipsVisible(True)
+        group(m, "style", styles.DEFAULT, [(x.key, x.name, x.blurb) for x in styles.STYLES], self.set_style)
+
+    def _check_look(self, setting, key):
+        g = self._look_groups.get(setting)
+        if g is not None:
+            for a in g.actions():
+                a.setChecked(a.data() == key)
+
     def set_skin(self, key: str):
         sk = skins.get(key)
         self.settings.setValue("skin", sk.key)
-        skins.apply_app(QtWidgets.QApplication.instance(), sk)
+        self._check_look("skin", sk.key)
+        self.apply_look()
+        self.status(f"Skin: {sk.name}. {sk.blurb}", 6000)
+
+    def set_text_font(self, key: str):
+        self.settings.setValue("text_font", key)
+        self._check_look("text_font", key)
+        self.apply_look()
+
+    def set_text_size(self, key: str):
+        self.settings.setValue("text_size", key)
+        self._check_look("text_size", key)
+        self.apply_look()
+
+    def set_style(self, key: str):
+        st = styles.get(key)
+        self.settings.setValue("style", st.key)
+        self._check_look("style", st.key)
+        self.apply_style_layout(st)
+        self.apply_look()
+        self.status(f"Style: {st.name}. {st.blurb}", 8000)
+
+    def apply_style_layout(self, st=None):
+        """Where the panels and tabs go for a style (Reset layout uses it too)."""
+        st = st or styles.get(self.settings.value("style", styles.DEFAULT))
+        area = {"left": QtCore.Qt.LeftDockWidgetArea, "right": QtCore.Qt.RightDockWidgetArea}
+        ctrl = self.findChild(QtWidgets.QDockWidget, "controls")
+        fr = self.presets_dock
+        for d in (ctrl, fr):
+            d.setFloating(False)
+            d.show()
+        self.addDockWidget(area[st.controls], ctrl)
+        if st.freqs == "tabbed":
+            self.addDockWidget(area[st.controls], fr)
+            self.tabifyDockWidget(ctrl, fr)
+            ctrl.raise_()
+        else:
+            self.addDockWidget(area[st.freqs], fr)
+        self.tabs.setTabPosition({"north": QtWidgets.QTabWidget.North, "south": QtWidgets.QTabWidget.South,
+                                  "west": QtWidgets.QTabWidget.West}[st.tabs])
+
+    def apply_look(self):
+        """Skin colours, Text font/size and Style decoration, on every window and plot."""
+        app = QtWidgets.QApplication.instance()
+        sk = skins.get(self.settings.value("skin", skins.DEFAULT))
+        st = styles.get(self.settings.value("style", styles.DEFAULT))
+        if not hasattr(self, "_base_font"):
+            self._base_font = QtGui.QFont(app.font())
+        f = QtGui.QFont(self._base_font)
+        fam = self.settings.value("text_font", "style")
+        size = self._base_font.pointSizeF()
+        if fam == "style":
+            if st.font and st.font in QtGui.QFontDatabase.families():
+                f.setFamily(st.font)
+            size += st.font_delta
+        elif fam != "system":
+            f.setFamily(fam)
+        size += styles.size_delta(self.settings.value("text_size", "normal"))
+        f.setPointSizeF(max(6.0, size))
+        app.setFont(f)
+        skins.apply_app(app, sk)
+        app.setStyleSheet(styles.stylesheet(st, sk))
         skins.apply_spectrum(self.view, sk)
+        rf = QtGui.QFont(f)
+        if sk.display_font:
+            rf.setFamily(sk.display_font)
+        rf.setPointSizeF(f.pointSizeF() + st.readout_pt)
+        rf.setBold(True)
+        self.freq_box.setFont(rf)
+        self.freq_box.setMinimumHeight(int(QtGui.QFontMetrics(rf).height() * 1.5))
         self.freq_box.setStyleSheet(skins.display_style(sk))
         # Band survey: spectrum + its own waterfall
         sv = self.survey
@@ -637,9 +730,6 @@ class MainWindow(QtWidgets.QMainWindow):
         # Weather satellites: constellation box (axes hidden, background only)
         if getattr(self, "weather", None) is not None:
             skins.apply_plot(self.weather.const, sk, grid=False)
-        for a in self._skin_group.actions():
-            a.setChecked(a.data() == sk.key)
-        self.status(f"Skin: {sk.name}. {sk.blurb}", 6000)
 
     # ---- GPU acceleration ------------------------------------------------------
     _gpuChanged = QtCore.Signal()
@@ -1321,6 +1411,7 @@ class MainWindow(QtWidgets.QMainWindow):
             d.setFloating(False)
             d.show()
         self.resize(size)
+        self.apply_style_layout()
         scr = (self.screen() or QtGui.QGuiApplication.primaryScreen()).availableGeometry()
         self.move(scr.center() - self.rect().center())
         self.tabs.setCurrentIndex(0)

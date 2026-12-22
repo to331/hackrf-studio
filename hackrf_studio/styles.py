@@ -1,0 +1,242 @@
+"""Styles (the Style menu): where the panels sit and how the controls are drawn.
+
+A style is separate from the skin (colours) and the text (font and size): every
+style is drawn in the current skin's colours, so any skin works with any style.
+
+Each style sets
+  * the layout: which side the Controls and Frequencies panels dock on, where the
+    tabs are, how big the frequency readout is;
+  * the decoration, as a Qt stylesheet made from the skin's colours: frames,
+    buttons, sliders, tabs, group headings;
+  * a suggested font, used when Text is set to "Match the style".
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .skins import Skin
+
+
+@dataclass(frozen=True)
+class Style:
+    key: str
+    name: str
+    blurb: str
+    controls: str = "left"          # "left" / "right"
+    freqs: str = "right"            # "left" / "right" / "tabbed" (shares the Controls panel)
+    tabs: str = "north"             # "north" / "south" / "west"
+    readout_pt: int = 5             # extra points on the frequency readout
+    font: str = ""                  # suggested font family ("" = system default)
+    font_delta: int = 0             # suggested size change, in points
+
+
+STYLES = [
+    Style("standard", "Standard", "The usual layout: controls on the left, frequency list on the right."),
+    Style("dispatch", "Dispatch console",
+          "Like a dispatcher's console: the channel list on the left, big console buttons, the radio's "
+          "controls on the right and the tabs down the side.",
+          controls="right", freqs="left", tabs="west", readout_pt=12, font="Segoe UI", font_delta=1),
+    Style("military", "Military", "Square framed panels, heavy borders and stencilled headings, like field "
+          "equipment. Tabs along the bottom.",
+          controls="left", freqs="right", tabs="south", readout_pt=9, font="Bahnschrift Condensed", font_delta=1),
+    Style("hacker", "Hacker", "Terminal look: monospace everywhere, thin dashed frames, square corners, and the "
+          "frequency list tucked behind the controls so the waterfall gets the room.",
+          controls="left", freqs="tabbed", tabs="north", readout_pt=7, font="Consolas"),
+    Style("steampunk", "Steampunk", "Brass and riveted bezels, rounded gauges and a serif typeface.",
+          controls="left", freqs="right", tabs="north", readout_pt=10, font="Georgia", font_delta=1),
+    Style("analog", "Analog", "Old receiver front panel: bevelled sections, round knob sliders, a big dial "
+          "readout and the tabs along the bottom like band switches.",
+          controls="right", freqs="left", tabs="south", readout_pt=14, font="Arial", font_delta=1),
+]
+BY_KEY = {s.key: s for s in STYLES}
+DEFAULT = "standard"
+
+
+def get(key: str | None) -> Style:
+    return BY_KEY.get(key or DEFAULT, BY_KEY[DEFAULT])
+
+
+# --------------------------------------------------------------------------
+# colour helpers
+# --------------------------------------------------------------------------
+def _rgb(c: str) -> tuple[int, int, int]:
+    c = c.lstrip("#")
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+def _mix(a: str, b: str, t: float) -> str:
+    """t=0 -> a, t=1 -> b."""
+    ra, rb = _rgb(a), _rgb(b)
+    return "#%02x%02x%02x" % tuple(int(round(x + (y - x) * t)) for x, y in zip(ra, rb))
+
+
+def _light(skin: Skin) -> bool:
+    r, g, b = _rgb(skin.window)
+    return 0.299 * r + 0.587 * g + 0.114 * b > 140
+
+
+# --------------------------------------------------------------------------
+# stylesheets
+# --------------------------------------------------------------------------
+def stylesheet(style: Style, skin: Skin) -> str:
+    fn = _QSS.get(style.key)
+    return fn(skin) if fn else ""
+
+
+def _dispatch(s: Skin) -> str:
+    edge = _mix(s.window, s.text, 0.25)
+    btn = _mix(s.window, s.accent, 0.18)
+    btn_hi = _mix(s.window, s.accent, 0.35)
+    return f"""
+QPushButton, QToolButton {{ background: {btn}; border: 1px solid {edge}; border-radius: 6px;
+    padding: 7px 12px; font-weight: bold; min-height: 22px; }}
+QPushButton:hover, QToolButton:hover {{ background: {btn_hi}; }}
+QPushButton:checked, QPushButton:pressed {{ background: {s.accent}; color: {s.accent_text}; border-color: {s.accent}; }}
+QGroupBox {{ border: 1px solid {edge}; border-radius: 8px; margin-top: 14px; padding-top: 6px;
+    background: {_mix(s.window, s.base, 0.4)}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 1px 8px; background: {s.accent};
+    color: {s.accent_text}; border-radius: 4px; font-weight: bold; }}
+QTabBar::tab {{ background: {btn}; border: 1px solid {edge}; border-radius: 6px; padding: 9px 10px;
+    margin: 2px; min-width: 24px; font-weight: bold; }}
+QTabBar::tab:selected {{ background: {s.accent}; color: {s.accent_text}; }}
+QDockWidget::title {{ background: {_mix(s.window, s.accent, 0.3)}; padding: 6px; font-weight: bold; }}
+QTreeView::item, QListView::item {{ padding: 3px; }}
+QHeaderView::section {{ background: {btn}; padding: 4px; border: 0; font-weight: bold; }}
+"""
+
+
+def _military(s: Skin) -> str:
+    edge = _mix(s.window, s.text, 0.45)
+    plate = _mix(s.window, s.base, 0.5)
+    return f"""
+QWidget {{ letter-spacing: 0.5px; }}
+QGroupBox {{ border: 2px solid {edge}; border-radius: 0; margin-top: 16px; padding-top: 6px; background: {plate}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 0; padding: 1px 10px; background: {edge};
+    color: {s.window}; font-weight: bold; }}
+QPushButton, QToolButton {{ background: {_mix(s.window, s.text, 0.12)}; border: 2px solid {edge}; border-radius: 0;
+    padding: 5px 10px; font-weight: bold; }}
+QPushButton:checked, QPushButton:pressed {{ background: {s.accent}; color: {s.accent_text}; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ border: 2px solid {edge}; border-radius: 0; padding: 2px 4px;
+    background: {s.base}; }}
+QTabBar::tab {{ background: {plate}; border: 2px solid {edge}; border-radius: 0; padding: 6px 14px;
+    margin-right: -2px; font-weight: bold; }}
+QTabBar::tab:selected {{ background: {edge}; color: {s.window}; }}
+QDockWidget::title {{ background: {edge}; color: {s.window}; padding: 5px; font-weight: bold; }}
+QHeaderView::section {{ background: {edge}; color: {s.window}; border: 0; padding: 3px; font-weight: bold; }}
+QSlider::groove:horizontal {{ height: 8px; background: {s.base}; border: 2px solid {edge}; }}
+QSlider::handle:horizontal {{ width: 12px; margin: -6px 0; background: {s.accent}; border: 2px solid {edge}; }}
+QProgressBar {{ border: 2px solid {edge}; border-radius: 0; text-align: center; }}
+QProgressBar::chunk {{ background: {s.accent}; }}
+"""
+
+
+def _hacker(s: Skin) -> str:
+    edge = s.trace
+    dim = _mix(s.base, s.trace, 0.35)
+    return f"""
+QMainWindow, QDockWidget > QWidget, QScrollArea, QTabWidget::pane {{ background: {s.base}; }}
+QGroupBox {{ border: 1px dashed {dim}; border-radius: 0; margin-top: 14px; padding-top: 4px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 6px; padding: 0 4px; color: {edge}; }}
+QGroupBox::title:before {{ content: "> "; }}
+QPushButton, QToolButton {{ background: transparent; color: {edge}; border: 1px solid {edge}; border-radius: 0;
+    padding: 3px 8px; }}
+QPushButton:hover {{ background: {_mix(s.base, edge, 0.15)}; }}
+QPushButton:checked, QPushButton:pressed {{ background: {edge}; color: {s.base}; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTreeView, QTableView, QListView, QTextEdit, QPlainTextEdit {{
+    background: {s.base}; border: 1px solid {dim}; border-radius: 0; selection-background-color: {edge};
+    selection-color: {s.base}; }}
+QTabBar::tab {{ background: {s.base}; color: {dim}; border: 0; border-bottom: 2px solid transparent;
+    padding: 5px 10px; }}
+QTabBar::tab:selected {{ color: {edge}; border-bottom: 2px solid {edge}; }}
+QDockWidget::title {{ background: {s.base}; color: {edge}; padding: 3px; border-bottom: 1px dashed {dim}; }}
+QHeaderView::section {{ background: {s.base}; color: {edge}; border: 0; border-bottom: 1px dashed {dim}; }}
+QSlider::groove:horizontal {{ height: 2px; background: {dim}; }}
+QSlider::handle:horizontal {{ width: 8px; margin: -6px 0; background: {edge}; }}
+QMenuBar, QMenu, QStatusBar {{ background: {s.base}; color: {edge}; }}
+QMenu::item:selected, QMenuBar::item:selected {{ background: {edge}; color: {s.base}; }}
+QScrollBar:vertical {{ width: 8px; background: {s.base}; }}
+QScrollBar::handle:vertical {{ background: {dim}; min-height: 20px; }}
+"""
+
+
+def _steampunk(s: Skin) -> str:
+    brass = "#b5893b" if not _light(s) else "#9a6f22"
+    brass_hi = "#e3c27a"
+    brass_lo = "#6e4c17"
+    wood = _mix(s.window, "#3b2412", 0.55)
+    return f"""
+QMainWindow, QDockWidget > QWidget {{ background: {wood}; }}
+QGroupBox {{ border: 3px solid {brass}; border-radius: 12px; margin-top: 18px; padding-top: 8px;
+    background: qradialgradient(cx:0.5, cy:0.3, radius:1.0, fx:0.5, fy:0.2,
+        stop:0 {_mix(s.window, brass_hi, 0.10)}, stop:1 {_mix(s.window, brass_lo, 0.25)}); }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 1px 10px; border-radius: 8px;
+    color: #2a1a06; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {brass_hi}, stop:1 {brass}); }}
+QPushButton, QToolButton {{ border: 2px solid {brass_lo}; border-radius: 11px; padding: 5px 12px; color: #2a1a06;
+    font-weight: bold;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {brass_hi}, stop:0.5 {brass}, stop:1 {brass_lo}); }}
+QPushButton:checked, QPushButton:pressed {{ color: {brass_hi};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {brass_lo}, stop:1 {brass}); }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ border: 2px solid {brass}; border-radius: 8px; padding: 2px 6px; }}
+QTabBar::tab {{ border: 2px solid {brass_lo}; border-bottom: 0; border-top-left-radius: 10px;
+    border-top-right-radius: 10px; padding: 6px 14px; color: #2a1a06;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {brass_hi}, stop:1 {brass}); }}
+QTabBar::tab:!selected {{ background: {brass_lo}; color: {brass_hi}; }}
+QTabWidget::pane {{ border: 3px solid {brass}; border-radius: 6px; }}
+QDockWidget::title {{ padding: 6px; color: #2a1a06;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {brass_hi}, stop:1 {brass}); }}
+QHeaderView::section {{ background: {brass}; color: #2a1a06; border: 1px solid {brass_lo}; padding: 3px; }}
+QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: {brass_lo}; }}
+QSlider::handle:horizontal {{ width: 18px; height: 18px; margin: -7px 0; border-radius: 9px;
+    border: 2px solid {brass_lo};
+    background: qradialgradient(cx:0.35, cy:0.35, radius:0.8, stop:0 {brass_hi}, stop:1 {brass}); }}
+QProgressBar {{ border: 2px solid {brass}; border-radius: 7px; text-align: center; }}
+QProgressBar::chunk {{ border-radius: 5px; background: {s.accent}; }}
+"""
+
+
+def _analog(s: Skin) -> str:
+    hi = _mix(s.window, "#ffffff", 0.18)
+    lo = _mix(s.window, "#000000", 0.45)
+    face = _mix(s.window, s.base, 0.3)
+    return f"""
+QGroupBox {{ border: 2px solid; border-color: {hi} {lo} {lo} {hi}; border-radius: 4px; margin-top: 16px;
+    padding-top: 6px; background: {face}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 6px; color: {s.trace}; font-weight: bold; }}
+QPushButton, QToolButton {{ border: 2px solid; border-color: {hi} {lo} {lo} {hi}; border-radius: 3px;
+    padding: 5px 10px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {hi}, stop:1 {s.window}); }}
+QPushButton:checked, QPushButton:pressed {{ border-color: {lo} {hi} {hi} {lo}; background: {lo}; color: {s.trace}; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ border: 2px solid; border-color: {lo} {hi} {hi} {lo};
+    border-radius: 2px; padding: 2px 4px; background: {s.base}; }}
+QSlider::groove:horizontal {{ height: 4px; border-radius: 2px; background: {lo}; }}
+QSlider::handle:horizontal {{ width: 24px; height: 24px; margin: -10px 0; border-radius: 12px;
+    border: 2px solid {lo};
+    background: qconicalgradient(cx:0.5, cy:0.5, angle:90, stop:0 {hi}, stop:0.25 {s.window}, stop:0.5 {lo},
+        stop:0.75 {s.window}, stop:1 {hi}); }}
+QSlider {{ min-height: 28px; }}
+QTabBar::tab {{ border: 2px solid; border-color: {hi} {lo} {lo} {hi}; border-radius: 3px; padding: 6px 12px;
+    margin: 2px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {hi}, stop:1 {s.window}); }}
+QTabBar::tab:selected {{ border-color: {lo} {hi} {hi} {lo}; background: {lo}; color: {s.trace}; }}
+QDockWidget::title {{ padding: 5px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {hi}, stop:1 {lo}); }}
+QProgressBar {{ border: 2px solid; border-color: {lo} {hi} {hi} {lo}; border-radius: 2px; background: {s.base};
+    text-align: center; }}
+QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2e7d32, stop:0.7 #f9a825,
+    stop:1 #c62828); }}
+"""
+
+
+_QSS = {"dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
+        "analog": _analog}
+
+
+# --------------------------------------------------------------------------
+# Text (the Text menu)
+# --------------------------------------------------------------------------
+FONTS = [("style", "Match the style"), ("system", "System default"), ("Segoe UI", "Segoe UI"),
+         ("Arial", "Arial"), ("Verdana", "Verdana"), ("Tahoma", "Tahoma"), ("Georgia", "Georgia"),
+         ("Bahnschrift", "Bahnschrift"), ("Consolas", "Consolas (monospace)"),
+         ("Courier New", "Courier New (typewriter)")]
+SIZES = [("small", "Small", -1), ("normal", "Normal", 0), ("large", "Large", 2), ("xlarge", "Extra large", 4)]
+
+
+def size_delta(key: str) -> int:
+    return next((d for k, _n, d in SIZES if k == key), 0)
