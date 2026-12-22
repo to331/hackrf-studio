@@ -14,6 +14,8 @@ A receive-only desktop app for the **HackRF One** on Windows (also runs on macOS
 - **Record** raw IQ (SigMF, 8-bit or float) and demodulated audio (WAV)
 - **Play back** recordings (SigMF or `hackrf_transfer` `.cs8` files) with seek, loop and speed, then listen, re-tune or decode ADS-B from them
 - **Sensors** on 433, 915 and 315 MHz: weather stations, thermometers, rain and wind gauges, car tire-pressure (TPMS) sensors and more
+- **Wi-Fi hotspot locator**: nearby networks from their beacons with signal strength, channel and security (open networks marked), and a meter to walk to one. Detection only
+- **Auto tune**: *Snap to signal* (S) and *Jump to strongest* (J) buttons under the frequency readout
 - **Utility meters** on 910–920 MHz: electric, gas and water meter readings (Itron ERT SCM, SCM+, IDM and Neptune R900, like rtlamr; unencrypted meters only)
 - **Weather balloons** (radiosondes, 400–406 and 1680 MHz): position, height, temperature, track and predicted landing on the map
 - **ACARS** aircraft text messages (129–137 MHz), with positions on the map

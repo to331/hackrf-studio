@@ -552,6 +552,24 @@ class SimulatedSource(IQSource):
                 frame = wifi.build_beacon("60:60:1f:5a:11:01", "SIM-DRONE-RID", R.wifi_vendor_ie(pack, k), seq=k & 0xFFF)
                 return wifi.modulate_ofdm(frame, 6, fs_) if k % 2 == 0 else wifi.modulate_dsss(frame, 1.0, fs_)
             x = self._add_bursts(x, t, n, fs, "wifi_rid", WIFI_24, 0.2, 0.05, make_beacon, -42, cache=False)
+            # a few ordinary hotspots for the Wi-Fi hotspot locator (open, WPA2, WPA3, hidden)
+            rsn = lambda akm: bytes([48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, akm, 0, 0])
+            for i, (bssid, ssid, ch, akm, lvl) in enumerate((
+                    ("02:5e:00:00:00:01", "SIM Coffee Free WiFi", 1, None, -38),
+                    ("02:5e:00:00:00:02", "SIM-Home-5521", 6, 2, -50),
+                    ("02:5e:00:00:00:03", "SIM Neighbor WPA3", 11, 8, -58),
+                    ("02:5e:00:00:00:04", "", 6, 2, -62),
+                    ("02:5e:00:00:00:05", "SIM Library Guest", 36, None, -48))):
+                f_ch = (2407 + 5 * ch) * 1e6 if ch <= 14 else (5000 + 5 * ch) * 1e6
+
+                def make_ap(fs_, k, bssid=bssid, ssid=ssid, ch=ch, akm=akm):
+                    fr = bytearray(wifi.build_beacon(bssid, ssid, b"" if akm is None else rsn(akm), seq=k & 0xFFF,
+                                                     channel=ch)[:-4])
+                    if akm is not None:
+                        fr[34] |= 0x10                     # capability: privacy
+                    fr = bytes(fr)
+                    return wifi.modulate_ofdm(fr + wifi.fcs(fr), 6, fs_)
+                x = self._add_bursts(x, t, n, fs, f"ap{i}", f_ch, 0.1024, 0.011 + 0.017 * i, make_ap, lvl)
         for f_v, amp_db in self.FPV_SIGNALS:
             off = f_v - self.center_freq
             if abs(off) > fs / 2 or fs < 8e6:

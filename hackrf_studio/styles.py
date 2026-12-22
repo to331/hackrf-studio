@@ -58,6 +58,10 @@ STYLES = [
     Style("vintage_walnut", "Vintage walnut ('70s hi-fi)",
           "Silver and walnut: wood side cheeks, a warm cream dial and meters, chrome keys.",
           controls="right", freqs="left", tabs="south", readout_pt=10, font="Georgia", front="walnut"),
+    Style("starship", "Starship bridge console",
+          "A sci-fi bridge console: black glass, rounded colour-coded light bars for every button and tab, "
+          "pill-shaped panel headers and big tracked-out lettering. Best with the Starship skin.",
+          controls="left", freqs="right", tabs="west", readout_pt=12, font="Bahnschrift Condensed"),
 ]
 BY_KEY = {s.key: s for s in STYLES}
 DEFAULT = "standard"
@@ -338,7 +342,52 @@ QProgressBar::chunk {{ background: #ffb347; }}
 """ + _piano(_CHROME, "#111", _CHROME_IN, "#ffd88a", "#4b3a22")
 
 
-_QSS = {"vintage_chrome": _vintage_chrome, "vintage_aluminum": _vintage_aluminum, "vintage_walnut": _vintage_walnut,
+def _starship(s: Skin) -> str:
+    # colour-coded bars; the palette is fixed so the console reads the same with any skin
+    o, lav, sky, peach, rose, gold = "#ff9c3a", "#c9a0dc", "#99ccff", "#ffcc99", "#cc6699", "#ffcc33"
+    return f"""
+QMainWindow, QDockWidget > QWidget, QScrollArea > QWidget > QWidget, QTabWidget::pane {{ background: #000000; }}
+QDockWidget::title {{ background: {o}; color: #000; padding: 5px 16px; border-top-left-radius: 16px;
+    border-bottom-left-radius: 16px; font-weight: bold; text-transform: uppercase; }}
+QGroupBox {{ border: 0; border-left: 14px solid {lav}; border-top-left-radius: 14px; border-bottom-left-radius: 14px;
+    margin-top: 20px; padding: 8px 4px 4px 8px; background: #000; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 0px; padding: 2px 14px; color: #000; background: {lav};
+    border-top-right-radius: 10px; border-bottom-right-radius: 10px; font-weight: bold; }}
+QGroupBox, QLabel, QCheckBox, QRadioButton {{ color: {peach}; }}
+QPushButton, QToolButton {{ background: {sky}; color: #000; border: 0; border-radius: 13px; padding: 6px 12px;
+    font-weight: bold; min-height: 14px; }}
+QPushButton:hover {{ background: {peach}; }}
+QPushButton:checked, QPushButton:pressed {{ background: {o}; }}
+QPushButton:disabled {{ background: #333; color: #777; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: #000; color: {o}; border: 2px solid {rose};
+    border-radius: 10px; padding: 2px 8px; }}
+QComboBox::drop-down {{ border: 0; width: 18px; }}
+QTreeView, QTableView, QListView, QTextEdit, QPlainTextEdit {{ background: #000; color: {peach}; border: 0;
+    border-left: 8px solid {rose}; selection-background-color: {o}; selection-color: #000; }}
+QHeaderView::section {{ background: {lav}; color: #000; border: 0; border-right: 3px solid #000; padding: 3px 8px;
+    font-weight: bold; }}
+QTabBar::tab {{ background: {lav}; color: #000; border: 0; padding: 8px 14px; margin: 3px; border-radius: 14px;
+    font-weight: bold; }}
+QTabBar::tab:nth-child(3n) {{ background: {sky}; }}
+QTabBar::tab:selected {{ background: {o}; }}
+QTabBar::tab:hover {{ background: {peach}; }}
+QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: #331a00; }}
+QSlider::sub-page:horizontal {{ border-radius: 3px; background: {o}; }}
+QSlider::handle:horizontal {{ width: 26px; height: 16px; margin: -5px 0; border-radius: 8px; background: {gold}; }}
+QProgressBar {{ background: #000; border: 2px solid {lav}; border-radius: 9px; color: #000; text-align: center; }}
+QProgressBar::chunk {{ border-radius: 7px; background: {o}; }}
+QScrollBar:vertical {{ width: 12px; background: #000; }}
+QScrollBar::handle:vertical {{ background: {rose}; border-radius: 6px; min-height: 24px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QMenuBar {{ background: #000; color: {o}; }}
+QMenuBar::item {{ padding: 4px 12px; border-radius: 10px; }}
+QMenuBar::item:selected, QMenu::item:selected {{ background: {o}; color: #000; }}
+QMenu {{ background: #000; color: {peach}; border: 2px solid {lav}; border-radius: 6px; }}
+QStatusBar {{ background: #000; color: {sky}; }}
+"""
+
+
+_QSS = {"starship": _starship, "vintage_chrome": _vintage_chrome, "vintage_aluminum": _vintage_aluminum, "vintage_walnut": _vintage_walnut,
 "dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
         "analog": _analog}
 

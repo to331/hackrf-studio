@@ -74,7 +74,9 @@ WIFI_CHANNELS = [1, 6, 11]
 
 
 def wifi_channel_freq(ch: int) -> float:
-    return 2484e6 if ch == 14 else (2407 + 5 * ch) * 1e6
+    if ch == 14:
+        return 2484e6
+    return (2407 + 5 * ch) * 1e6 if ch <= 14 else (5000 + 5 * ch) * 1e6
 
 
 # ---------------------------------------------------------------------------

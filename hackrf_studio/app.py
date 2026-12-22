@@ -234,6 +234,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.freq_box = FrequencyBox()
         self.freq_box.valueChanged.connect(lambda mhz: self.tune(mhz * 1e6, recenter=True))
         f.addRow(self.freq_box)
+        at = QtWidgets.QHBoxLayout()
+        self.snap_btn = QtWidgets.QPushButton("◎ Snap to signal")
+        self.snap_btn.setToolTip("Auto tune: move onto the exact centre of the signal nearest the\n"
+                                 "tuned frequency (shortcut S). Handy after clicking near a signal.")
+        self.snap_btn.setShortcut("S")
+        self.strong_btn = QtWidgets.QPushButton("⚡ Jump to strongest")
+        self.strong_btn.setToolTip("Auto tune: jump to the strongest signal on screen (shortcut J).\n"
+                                   "Press again for the next strongest.")
+        self.strong_btn.setShortcut("J")
+        self.snap_btn.clicked.connect(self.on_snap)
+        self.strong_btn.clicked.connect(self.on_strongest)
+        at.addWidget(self.snap_btn)
+        at.addWidget(self.strong_btn)
+        f.addRow(at)
         self.step_combo = QtWidgets.QComboBox()
         for name, val in STEPS:
             self.step_combo.addItem(name, val)
@@ -1505,6 +1519,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camfinder.stopRequested.connect(self.stop_camfinder)
         self.camfinder.watchVideoRequested.connect(self._camfinder_watch)
         self.tabs.addTab(self.camfinder, "📷 Camera finder")
+        from .hotspots_view import HotspotsView
+        self.hotspots = HotspotsView(self.settings)
+        self.hotspots.startRequested.connect(self.start_hotspots)
+        self.hotspots.stopRequested.connect(self.stop_hotspots)
+        self.tabs.addTab(self.hotspots, "📶 Wi-Fi hotspots")
         self.scrub = ScrubBuffer()
         self.engine.scrub = self.scrub
         self.history = ScrubBackView(self.scrub, self.settings, folder=self.dir_edit.text())
@@ -1738,6 +1757,34 @@ class MainWindow(QtWidgets.QMainWindow):
         if isinstance(self.engine.tool, CameraFinder):
             self.engine.tool = None
         self.camfinder.attach(None)
+        self._restore_user_gains()
+        if leave:
+            self._leave_wide()
+
+    # Wi-Fi hotspot locator (beacons only, 20 Msps, engine.tool like the camera finder)
+    def start_hotspots(self, o: dict):
+        from .hotspots import HotspotFinder
+        self._stop_other_modes("hotspots")
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            f = HotspotFinder(o.get("channels") or [], tunable=False)
+        else:
+            src = self._ensure_wide(2412e6)
+            if src is None:
+                self.hotspots.attach(None)
+                return
+            if isinstance(src, SoapySource):
+                self._mode_gains(32, 30, False)
+            f = HotspotFinder(o.get("channels") or [])
+        self.engine.tool = f
+        self.hotspots.attach(f)
+        self.status("Wi-Fi hotspot locator: hopping channels and listing networks from their beacons.", 8000)
+
+    def stop_hotspots(self, leave: bool = True):
+        from .hotspots import HotspotFinder
+        if isinstance(self.engine.tool, HotspotFinder):
+            self.engine.tool = None
+        self.hotspots.attach(None)
         self._restore_user_gains()
         if leave:
             self._leave_wide()
@@ -2559,6 +2606,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.audio.clear()
         if hasattr(self, "camfinder") and tool is not None and type(tool).__name__ == "CameraFinder":
             self.camfinder.attach(None)
+        if hasattr(self, "hotspots") and tool is not None and type(tool).__name__ == "HotspotFinder":
+            self.hotspots.attach(None)
         if leave:
             self._leave_wide()
 
@@ -2758,7 +2807,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rate_combo.blockSignals(False)
         tabs = {"fpv": self.fpv_view, "drones": self.drones_view, "weather": self.weather, "lora": self.lora,
                 "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars, "camfinder": self.camfinder,
-                "meters": self.meters}
+                "meters": self.meters, "hotspots": self.hotspots}
         for key, w in tabs.items():
             i = self.tabs.indexOf(w)
             if i < 0:
@@ -3049,6 +3098,41 @@ class MainWindow(QtWidgets.QMainWindow):
             self.center_lbl.setText(fmt_hz(src.center_freq))
         self.view.set_channel(self.engine.listen_freq, self._bandwidth(), self.mode_combo.currentText())
 
+    # ---- auto tune -------------------------------------------------------------------------
+    def _spec_now(self):
+        s = getattr(self, "_last_spec", None)
+        if s is None:
+            self.status("Auto tune needs the spectrum: press Start first.", 5000)
+        return s
+
+    def on_snap(self):
+        from . import autotune
+        s = self._spec_now()
+        if s is None:
+            return
+        bw = float(self.bw_combo.currentData() or 25e3)
+        tuned = self.freq_box.value() * 1e6
+        f = autotune.snap(s[0], s[1], s[2], tuned, max(25e3, bw))
+        if f is None:
+            self.status("Auto tune: no signal close to the tuned frequency.", 5000)
+            return
+        self.freq_box.setValue(f / 1e6)
+        self.status(f"Snapped to {f / 1e6:.6f} MHz.", 5000)
+
+    def on_strongest(self):
+        from . import autotune
+        s = self._spec_now()
+        if s is None:
+            return
+        bw = float(self.bw_combo.currentData() or 25e3)
+        tuned = self.freq_box.value() * 1e6
+        f = autotune.strongest(s[0], s[1], s[2], avoid=tuned, avoid_hz=max(25e3, bw))
+        if f is None:
+            self.status("Auto tune: nothing stands out above the noise.", 5000)
+            return
+        self.freq_box.setValue(f / 1e6)
+        self.status(f"Jumped to the strongest signal: {f / 1e6:.6f} MHz.", 5000)
+
     def on_tick(self):
         e = self.engine
         if e.error:
@@ -3106,6 +3190,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if (self.view.center, self.view.rate) != (e.source.center_freq, e.source.sample_rate):
                 self._sync_view()
             self.view.push(spectra)
+            self._last_spec = (np.mean(np.asarray(spectra[-4:]), axis=0), e.source.center_freq, e.source.sample_rate)
             try:
                 self.scrub.push(np.array(spectra), e.source.center_freq, e.source.sample_rate)
             except Exception:  # noqa: BLE001 - rows of different FFT sizes in one tick
