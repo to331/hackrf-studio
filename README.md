@@ -34,6 +34,10 @@ Download **HackRF-Studio-Windows.zip** from the latest [release](https://github.
 
 The rest of this guide is for running from source.
 
+### GPU edition (NVIDIA)
+
+**HackRF Studio GPU** (`HackRF-Studio-GPU-Windows.zip` on the releases page) is the same app with NVIDIA CUDA built in. It installs next to the standard app, in its own folder with its own shortcuts, settings and updates, so you can keep both and compare them; the frequency list and recordings are shared. It moves the heavy work to the graphics card: the waterfall (which then averages every sample, for a smoother noise floor), the listening filters, the multi-channel filter bank behind trunking, ACARS, railroad, EOT and the trunk scanner, and FPV video. On start it times each job on the card and on the processor, checks the two agree, and uses the faster one; *Tools > GPU acceleration* shows the card, each job's timing, an on/off switch and *Measure again*. Without a usable NVIDIA card (GTX 900 series or newer, driver from 2023 or newer) it runs everything on the processor. From source: `conda env create -f environment-gpu.yml` and set `HACKRF_STUDIO_EDITION=gpu`.
+
 ## 1. One-time setup on Windows (from source)
 
 ### a) USB driver (skip if `hackrf_info` already finds your board)

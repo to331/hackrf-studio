@@ -47,6 +47,46 @@ datas = [
     (os.path.join(ROOT, "hackrf_studio", "web"), os.path.join("hackrf_studio", "web")),
 ]
 
+# ---- GPU edition (HACKRF_EDITION=gpu): CuPy + the CUDA libraries it needs ----------------
+GPU = os.environ.get("HACKRF_EDITION", "").lower() == "gpu"
+APP = "HackRF Studio GPU" if GPU else "HackRF Studio"
+gpu_hidden = []
+if GPU:
+    import json
+    from PyInstaller.utils.hooks import collect_all
+    for pkg in ("cupy", "cupyx", "cupy_backends", "fastrlock", "cuda.bindings", "cuda.pathfinder"):
+        try:
+            d, b, h = collect_all(pkg)
+        except Exception as e:  # noqa: BLE001
+            print("collect_all", pkg, "failed:", e)
+            continue
+        datas += d
+        binaries += b
+        gpu_hidden += h
+    # CUDA runtime, cuFFT, NVRTC (+ nvJitLink) DLLs into cuda/bin, their headers into cuda/include
+    # (CuPy compiles its GPU kernels at run time and needs the headers for that).
+    cuda_pkgs = ("cuda-nvrtc", "libcufft", "cuda-cudart", "libnvjitlink", "cuda-cudart-dev", "cuda-crt-dev",
+                 "cuda-cudart_", "cuda-cudart-dev_", "cuda-crt-dev_", "cuda-cccl")
+    for meta in glob.glob(os.path.join(prefix, "conda-meta", "*.json")):
+        name = os.path.basename(meta).rsplit("-", 2)[0]
+        if not any(name == p or name.startswith(p) for p in cuda_pkgs):
+            continue
+        with open(meta, encoding="utf-8") as f:
+            files = json.load(f).get("files", [])
+        for rel in files:
+            src = os.path.join(prefix, rel)
+            r = rel.replace("\\", "/")
+            if r.lower().startswith("library/bin/") and r.lower().endswith(".dll"):
+                binaries.append((src, os.path.join("cuda", "bin")))
+            elif r.lower().startswith("library/include/") and os.path.isfile(src):
+                sub = os.path.dirname(r[len("library/include/"):])
+                datas.append((src, os.path.join("cuda", "include", sub)))
+    edition_txt = os.path.join(ROOT, "build", "edition.txt")
+    os.makedirs(os.path.dirname(edition_txt), exist_ok=True)
+    with open(edition_txt, "w") as f:
+        f.write("gpu\n")
+    datas.append((edition_txt, "."))
+
 a = Analysis(
     [os.path.join(ROOT, "packaging", "launcher.py")],
     pathex=[ROOT],
@@ -77,7 +117,8 @@ a = Analysis(
                    "hackrf_studio.decoders.dmr", "hackrf_studio.decoders.nxdn", "hackrf_studio.decoders.tetra",
                    "hackrf_studio.decoders.imbe", "hackrf_studio.decoders.imbe_tables",
                    "hackrf_studio.decoders.p25_voice", "hackrf_studio.scanlib", "hackrf_studio.sentinel_import",
-                   "hackrf_studio.trunkscan", "hackrf_studio.trunkscan_view"],
+                   "hackrf_studio.trunkscan", "hackrf_studio.trunkscan_view", "hackrf_studio.accel",
+                   "hackrf_studio.edition"] + gpu_hidden,
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )
@@ -117,9 +158,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="HackRF Studio",
+    name=APP,
     icon=os.path.join(ROOT, "packaging", "hackrf_studio.ico"),
     console=False,
     disable_windowed_traceback=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="HackRF Studio")
+coll = COLLECT(exe, a.binaries, a.datas, name=APP)

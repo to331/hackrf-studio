@@ -53,6 +53,8 @@ import numpy as np
 from scipy import fft as sfft
 from scipy import signal
 
+from . import accel
+
 # --------------------------------------------------------------------------
 # Channel tables
 # --------------------------------------------------------------------------
@@ -541,6 +543,91 @@ class _SubcarrierAudio:
 # --------------------------------------------------------------------------
 # Decoder
 # --------------------------------------------------------------------------
+class _Front:
+    """The heavy first half of decoding a chunk: FM discriminator, one big FFT of it, and
+    the filtered/decimated sync, luma and chroma signals made from that spectrum.
+    On the GPU the spectrum stays on the card and only the small results come back."""
+
+    def __init__(self, x: np.ndarray, fs: float, off: float, gpu: bool):
+        self.gpu = gpu
+        n = x.size
+        xp = accel.xp() if gpu else np
+        self.xp = xp
+        xd = accel.to_device(x) if gpu else x
+        p = float(xp.vdot(xd, xd).real) / n
+        self.carrier_db = 10.0 * math.log10(p + 1e-20)
+        d = xd[1:] * xp.conj(xd[:-1])
+        if off:
+            d *= np.complex64(cmath.exp(-2j * math.pi * off / fs))
+        ph = xp.angle(d)
+        del d
+        self.lf = lf = sfft.next_fast_len(ph.size, real=True)
+        self.spec = xp.fft.rfft(ph, lf).astype(xp.complex64) if gpu else sfft.rfft(ph, lf)
+        del ph
+        ms = sfft.next_fast_len(int(math.ceil(lf * min(0.5, _FD_TARGET / 2 / fs))) + 1, real=True)
+        ms += ms & 1
+        self.ms, self.m = ms, 2 * ms
+        self.fd = fs * self.m / lf
+        self.fds = self.fd / 2.0
+        self.n_ok = int((n - 1) * ms / lf) - 1          # the rest is FFT zero padding
+        self._dev: dict = {}
+
+    def _on(self, a):
+        if not self.gpu:
+            return a
+        k = id(a)
+        r = self._dev.get(k)
+        if r is None:
+            r = _dev_cache(a)
+            self._dev[k] = r
+        return r
+
+    def shaped(self, resp: np.ndarray, m: int) -> np.ndarray:
+        xp, spec = self.xp, self.spec
+        k = m // 2 + 1
+        y = xp.zeros(k, xp.complex64)
+        j = min(k, spec.size)
+        y[:j] = spec[:j] * self._on(resp)[:j]
+        if self.gpu:
+            return accel.to_host(xp.fft.irfft(y, m).astype(xp.float32))
+        return sfft.irfft(y, m)
+
+    def chroma(self, cmap, mc: int) -> np.ndarray:
+        src, dst, w = cmap
+        xp = self.xp
+        y = xp.zeros(mc, xp.complex64)
+        y[self._on(dst)] = self.spec[self._on(src)] * self._on(w)
+        if self.gpu:
+            return accel.to_host(xp.fft.ifft(y).astype(xp.complex64))
+        return sfft.ifft(y)
+
+
+_dcache: dict = {}
+
+
+def _dev_cache(a: np.ndarray):
+    """Device copies of the (few, reused) filter responses."""
+    k = (id(a), a.size)
+    r = _dcache.get(k)
+    if r is None or r[0] is not a:
+        if len(_dcache) > 64:
+            _dcache.clear()
+        r = _dcache[k] = (a, accel.to_device(a))
+    return r[1]
+
+
+def video_front(x: np.ndarray, fs: float, off: float = 0.0, force: str | None = None):
+    """Sync, luma and chroma of one chunk (for the GPU tuner and tests)."""
+    dec = VideoDecoder(fs, "NTSC", threaded=False)
+    dec.force = force
+    fr = _Front(x, fs, off, force == "gpu")
+    sp = _spec("NTSC")
+    s = fr.shaped(dec._response("sync", None, fr.lf, fr.ms), fr.ms)[:fr.n_ok]
+    v = fr.shaped(dec._response("lumac", sp, fr.lf, fr.m), fr.m)[:2 * fr.n_ok]
+    c = fr.chroma(dec._chroma_map(fr.lf, fr.m // 4, sp), fr.m // 4)[:fr.n_ok // 2]
+    return [np.asarray(s, np.float32), np.asarray(v, np.float32), np.asarray(c, np.complex64)]
+
+
 class VideoDecoder:
     """FM analog FPV video (NTSC/PAL composite) -> uint8 pictures.
 
@@ -766,6 +853,26 @@ class VideoDecoder:
             self._resp[key] = r
         return r
 
+    force: str | None = None        # "cpu" / "gpu" (tests); None = ask accel
+
+    def _use_gpu(self) -> bool:
+        if self.force is not None:
+            return self.force == "gpu"
+        return accel.use_gpu("fpv", accel.key("fpv", self.fs, ""))
+
+    def _chroma_map(self, lf: int, mc: int, sp: _Spec):
+        key = ("chroma", sp.name, lf, mc)
+        r = self._resp.get(key)
+        if r is None:
+            k0 = int(round(sp.fsc * lf / self.fs))
+            half = min(int(1.0e6 * lf / self.fs), mc // 2 - 1)
+            j = np.arange(-half, half + 1)
+            ok = (k0 + j >= 0) & (k0 + j < lf // 2 + 1)
+            w = _taper(np.abs(j) * self.fs / lf, 0.6e6, 1.0e6) * (2.0 * mc / lf * self.fs / (2.0 * np.pi))
+            r = (k0 + j[ok], j[ok] % mc, w[ok].astype(np.float32))
+            self._resp[key] = r
+        return r
+
     def _chroma(self, spec: np.ndarray, lf: int, mc: int, sp: _Spec) -> np.ndarray:
         """Complex chroma around the colour subcarrier, shifted to 0 Hz, at fd/4 (luma index = 4 x this).
 
@@ -800,30 +907,16 @@ class VideoDecoder:
         n = x.size
         if n < int(60 * 64e-6 * fs):
             return
-        p = float(np.vdot(x, x).real) / n
-        carrier_db = 10.0 * math.log10(p + 1e-20)
-        d = x[1:] * np.conj(x[:-1])
-        off = float(self.offset_hz or 0.0)
-        if off:
-            d *= np.complex64(cmath.exp(-2j * math.pi * off / fs))
-        ph = np.angle(d)
-        del d
-        lf = sfft.next_fast_len(ph.size, real=True)
-        spec = sfft.rfft(ph, lf)
-        del ph
-        ms = sfft.next_fast_len(int(math.ceil(lf * min(0.5, _FD_TARGET / 2 / fs))) + 1, real=True)
-        ms += ms & 1
-        m = 2 * ms
-        fd = fs * m / lf
-        fds = fd / 2.0
-        n_ok = int((n - 1) * ms / lf) - 1          # the rest is FFT zero padding
-        s = self._shaped(spec, self._response("sync", None, lf, ms), ms)[:n_ok]
+        gpu = self._use_gpu()
+        fr = _Front(x, fs, float(self.offset_hz or 0.0), gpu)
+        carrier_db, lf, ms, m, fd, fds, n_ok = fr.carrier_db, fr.lf, fr.ms, fr.m, fr.fd, fr.fds, fr.n_ok
+        s = fr.shaped(self._response("sync", None, lf, ms), ms)[:n_ok]
         tm = self._find_timing(s, fds)
         sp = tm.sp if tm is not None else (self._sp or _spec(self._std_name()))
         colour = self.color
-        v = self._shaped(spec, self._response("lumac" if colour else "luma", sp, lf, m), m)[:2 * n_ok]
-        c = self._chroma(spec, lf, m // 4, sp)[:n_ok // 2] if colour else None
-        del spec
+        v = fr.shaped(self._response("lumac" if colour else "luma", sp, lf, m), m)[:2 * n_ok]
+        c = fr.chroma(self._chroma_map(lf, m // 4, sp), m // 4)[:n_ok // 2] if colour else None
+        del fr
         if tm is not None and tm.found:
             info = self._assemble(tm, s, v, fds, fd, lf / ms, abs0, epoch, c)
         else:

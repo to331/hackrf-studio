@@ -17,6 +17,7 @@ from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
 from .audio import AudioOutput
+from . import accel, edition
 from .catalog import TAB_MODES, find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
 from .decoders.hub import auto_decoders
@@ -83,9 +84,9 @@ def _app_data_dir() -> str:
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"HackRF Studio {__version__}  (receive only)")
+        self.setWindowTitle(f"{edition.APP_NAME} {__version__}  (receive only)")
         self.resize(1400, 860)
-        self.settings = QtCore.QSettings("HackRFStudio", "HackRFStudio")
+        self.settings = edition.settings()
 
         self.audio = AudioOutput()
         self.engine = RadioEngine(self.audio)
@@ -177,6 +178,10 @@ class MainWindow(QtWidgets.QMainWindow):
         last = float(self.settings.value("last_update_check", 0) or 0)
         if time.time() - last > 20 * 3600:
             QtCore.QTimer.singleShot(4000, lambda: self.check_updates(quiet=True))
+
+        self._start_gpu()
+        if edition.IS_GPU and updater.is_frozen() and not self.settings.value("gpu_shortcuts_asked", False, type=bool):
+            QtCore.QTimer.singleShot(1500, self._offer_shortcuts)
 
     # ================================================================ UI build
     def _build_controls(self):
@@ -451,6 +456,8 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addAction("Identify the signal I'm tuned to", self.identify_here)
         t.addSeparator()
         t.addAction("Restore default settings…", self.on_restore_defaults)
+        t.addSeparator()
+        t.addAction("GPU acceleration…", self.on_gpu_dialog)
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
         h.addAction("Release notes on GitHub", lambda: QtGui.QDesktopServices.openUrl(
@@ -592,10 +599,145 @@ class MainWindow(QtWidgets.QMainWindow):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return sys.executable, ["-m", "hackrf_studio"] + sys.argv[1:], root
 
+    # ---- GPU acceleration ------------------------------------------------------
+    _gpuChanged = QtCore.Signal()
+
+    def _start_gpu(self):
+        self._gpuChanged.connect(self._update_gpu_label)
+        accel.on_change(self._gpuChanged.emit)
+        accel.set_enabled(self.settings.value("gpu_enabled", True, type=bool))
+        if edition.IS_GPU or accel.available():
+            self._gpu_tuner = accel.Tuner()
+            self._gpu_tuner.start()
+        self._update_gpu_label()
+
+    def _update_gpu_label(self):
+        if not (edition.IS_GPU or accel.available()):
+            self.gpu_lbl.setText("")
+            return
+        i = accel.info()
+        if not i.ok:
+            self.gpu_lbl.setText("GPU: not found, using the processor")
+            self.gpu_lbl.setStyleSheet("color: #ffb74d")
+        elif not accel.enabled():
+            self.gpu_lbl.setText("GPU: off")
+            self.gpu_lbl.setStyleSheet("color: #9e9e9e")
+        elif not accel.tuning_done():
+            self.gpu_lbl.setText(f"GPU: measuring {i.name}…")
+            self.gpu_lbl.setStyleSheet("color: #81c784")
+        else:
+            d = accel.decisions()
+            n = sum(1 for v in d.values() if v.get("gpu"))
+            self.gpu_lbl.setText(f"GPU: {i.name} ({n}/{len(d)} jobs)")
+            self.gpu_lbl.setStyleSheet("color: #81c784")
+        self.gpu_lbl.setToolTip(accel.summary() + "\nClick for details.")
+
+    def _offer_shortcuts(self):
+        self.settings.setValue("gpu_shortcuts_asked", True)
+        r = QtWidgets.QMessageBox.question(
+            self, edition.APP_NAME,
+            f"Add \"{edition.APP_NAME}\" to the Desktop and the Start menu?\n\n"
+            "It's a separate app from the standard HackRF Studio, so you can keep both and compare them. "
+            "Your frequency list and recordings are shared; settings are kept separately.")
+        if r == QtWidgets.QMessageBox.Yes:
+            self.status(edition.create_shortcuts(), 10000)
+
+    def on_gpu_dialog(self):
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("GPU acceleration")
+        dlg.resize(720, 520)
+        v = QtWidgets.QVBoxLayout(dlg)
+        i = accel.info()
+        if i.ok:
+            head = (f"<b>{i.name}</b> — {i.cores:,} CUDA cores (about), {i.memory_gb:.1f} GB, "
+                    f"compute {i.sm}, CUDA {i.cuda}, driver {i.driver}")
+        elif edition.IS_GPU:
+            head = f"<b>No usable NVIDIA graphics card</b>: {i.reason}.<br>Everything runs on the processor."
+        else:
+            head = ("This is the standard edition, which runs everything on the processor. "
+                    "<b>HackRF Studio GPU</b> (a separate download on the releases page) uses an NVIDIA card.")
+        lbl = QtWidgets.QLabel(head)
+        lbl.setWordWrap(True)
+        v.addWidget(lbl)
+        on = QtWidgets.QCheckBox("Use the GPU for the jobs it does faster")
+        on.setChecked(accel.enabled() or (not i.ok and self.settings.value("gpu_enabled", True, type=bool)))
+        on.setEnabled(i.ok)
+        v.addWidget(on)
+        note = QtWidgets.QLabel(
+            "When the app starts, it times each heavy job on the graphics card and on the processor, checks "
+            "that both give the same answer, and uses whichever is faster. With the GPU, the waterfall also "
+            "averages every sample instead of a sample of them, so the noise floor is smoother.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #9e9e9e")
+        v.addWidget(note)
+        table = QtWidgets.QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels(["Job", "Runs on", "Processor (ms)", "GPU (ms)"])
+        table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        v.addWidget(table, 1)
+        status = QtWidgets.QLabel("")
+        v.addWidget(status)
+
+        def fill():
+            d = accel.decisions()
+            table.setRowCount(0)
+            for k, r in d.items():
+                row = table.rowCount()
+                table.insertRow(row)
+                where = "GPU" if r.get("gpu") else ("processor (GPU failed)" if r.get("error") else
+                                                    "processor (didn't match)" if not r.get("ok", True)
+                                                    else "processor")
+                for c, val in enumerate((r.get("label", k), where, r.get("cpu_ms", ""), r.get("gpu_ms", ""))):
+                    it = QtWidgets.QTableWidgetItem(f"{val:.2f}" if isinstance(val, float) else str(val))
+                    if c == 1 and r.get("gpu"):
+                        it.setForeground(QtGui.QColor("#81c784"))
+                    table.setItem(row, c, it)
+            if i.ok and not accel.tuning_done():
+                status.setText("Measuring… (the table fills in as each job is timed)")
+            elif d:
+                n = sum(1 for r in d.values() if r.get("gpu"))
+                status.setText(f"{n} of {len(d)} jobs run on the GPU.")
+            else:
+                status.setText("")
+        fill()
+        timer = QtCore.QTimer(dlg)
+        timer.timeout.connect(fill)
+        timer.start(500)
+
+        def toggled(c):
+            self.settings.setValue("gpu_enabled", bool(c))
+            accel.set_enabled(bool(c))
+        on.toggled.connect(toggled)
+        row = QtWidgets.QHBoxLayout()
+        again = QtWidgets.QPushButton("Measure again")
+        again.setEnabled(i.ok)
+        again.setToolTip("Times every job again (after a driver update, or with fewer programs open).")
+
+        def remeasure():
+            if not accel.tuning_done():
+                return
+            accel.forget_tuning()
+            self._gpu_tuner = accel.Tuner(use_cache=False)
+            self._gpu_tuner.start()
+            fill()
+        again.clicked.connect(remeasure)
+        row.addWidget(again)
+        if edition.IS_GPU and updater.is_frozen() and os.name == "nt":
+            sc = QtWidgets.QPushButton("Add Desktop and Start menu shortcuts")
+            sc.clicked.connect(lambda: status.setText(edition.create_shortcuts()))
+            row.addWidget(sc)
+        row.addStretch(1)
+        close = QtWidgets.QPushButton("Close")
+        close.clicked.connect(dlg.accept)
+        row.addWidget(close)
+        v.addLayout(row)
+        dlg.exec()
+
     def on_about(self):
         QtWidgets.QMessageBox.about(
-            self, "About HackRF Studio",
-            f"<b>HackRF Studio {__version__}</b><br>Receive-only spectrum, listening, recording, "
+            self, f"About {edition.APP_NAME}",
+            f"<b>{edition.APP_NAME} {__version__}</b><br>{accel.summary()}<br><br>Receive-only spectrum, listening, recording, "
             f"decoding (RDS, APRS, AIS, ADS-B, SAME, tones, Morse), scanning and band-survey app "
             f"for the HackRF One, with a drone tracker (Remote ID over Bluetooth and Wi-Fi, signal finder) "
             f"and an analog FPV video viewer.<br><br>"
@@ -704,6 +846,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ovl_lbl = QtWidgets.QLabel("")
         self.ovl_lbl.setStyleSheet("color: #ff5252; font-weight: bold")
         sb.addPermanentWidget(self.ovl_lbl)
+        self.gpu_lbl = QtWidgets.QLabel("")
+        self.gpu_lbl.setStyleSheet("color: #81c784")
+        self.gpu_lbl.mouseReleaseEvent = lambda _e: self.on_gpu_dialog()
+        sb.addPermanentWidget(self.gpu_lbl)
 
     def status(self, msg: str, ms: int = 6000):
         self.statusBar().showMessage(msg, ms)
@@ -2803,7 +2949,7 @@ def main():
     QtWidgets.QApplication.setHighDpiScaleFactorRoundingPolicy(
         QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QtWidgets.QApplication(sys.argv)
-    app.setApplicationName("HackRF Studio")
+    app.setApplicationName(edition.APP_NAME)
     if os.path.isfile(ICON):
         app.setWindowIcon(QtGui.QIcon(ICON))
     app.setStyle("Fusion")

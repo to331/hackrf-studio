@@ -1,0 +1,470 @@
+"""GPU acceleration (NVIDIA CUDA through CuPy), with the processor as the fallback.
+
+Only the GPU edition bundles CuPy. Without it, or without a working NVIDIA card and
+driver, `available()` is False and every caller keeps using numpy, exactly as before.
+
+How a job decides where to run
+------------------------------
+Each accelerated job (the waterfall FFT, the multi-channel filter bank, the listening
+filter, FPV video) asks `use_gpu(op, key)`. The answer comes from a table that
+`Tuner` fills in the background when the app starts: it runs every job both ways
+on test signals of the sizes the app really uses, checks that the GPU result matches
+the processor's, and picks whichever is faster. Until the table is ready the job
+runs on the processor, so nothing waits for the GPU to warm up. The table is saved
+(per graphics card, driver and app version) so later starts skip the timing.
+
+Everything GPU-side is written against the numpy API (`xp`), so the same code runs
+on numpy in the tests (see `use_fake_gpu`).
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import __version__
+
+# --------------------------------------------------------------------------
+# Backend
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class GpuInfo:
+    ok: bool = False
+    name: str = ""
+    memory_gb: float = 0.0
+    cuda: str = ""
+    driver: str = ""
+    sm: str = ""
+    cores: int = 0
+    reason: str = ""             # why there's no GPU (shown in the GPU dialog)
+    fake: bool = False
+
+
+_lock = threading.RLock()
+_xp = None                       # cupy, or numpy when faked
+_info: GpuInfo | None = None
+_enabled = True                  # the user's on/off switch
+_decisions: dict[str, dict] = {}  # key -> {"gpu": bool, "cpu_ms", "gpu_ms", "ok"}
+_tuning_done = threading.Event()
+_listeners: list = []
+
+
+def _sm_cores(major: int, minor: int) -> int:
+    """CUDA cores per multiprocessor for a compute capability (approximate for new ones)."""
+    return {(3, 0): 192, (3, 5): 192, (3, 7): 192, (5, 0): 128, (5, 2): 128, (6, 0): 64, (6, 1): 128,
+            (7, 0): 64, (7, 5): 64, (8, 0): 64, (8, 6): 128, (8, 7): 128, (8, 9): 128, (9, 0): 128,
+            (10, 0): 128, (12, 0): 128}.get((major, minor), 128)
+
+
+def _probe() -> GpuInfo:
+    if os.environ.get("HACKRF_STUDIO_NO_GPU"):
+        return GpuInfo(reason="turned off (HACKRF_STUDIO_NO_GPU)")
+    try:
+        import cupy as cp  # noqa: F401
+    except Exception as e:  # noqa: BLE001 - not the GPU edition, or broken CUDA libraries
+        return GpuInfo(reason=f"CuPy isn't available ({type(e).__name__}: {e})"[:300])
+    try:
+        n = cp.cuda.runtime.getDeviceCount()
+        if n < 1:
+            return GpuInfo(reason="no NVIDIA graphics card found")
+        dev = cp.cuda.Device(0)
+        props = cp.cuda.runtime.getDeviceProperties(0)
+        name = props["name"].decode() if isinstance(props["name"], bytes) else str(props["name"])
+        major, minor = int(props["major"]), int(props["minor"])
+        rt = cp.cuda.runtime.runtimeGetVersion()
+        drv = cp.cuda.runtime.driverGetVersion()
+        info = GpuInfo(ok=True, name=name, memory_gb=dev.mem_info[1] / 2 ** 30,
+                       cuda=f"{rt // 1000}.{rt % 1000 // 10}", driver=f"{drv // 1000}.{drv % 1000 // 10}",
+                       sm=f"{major}.{minor}", cores=int(props["multiProcessorCount"]) * _sm_cores(major, minor))
+        # a tiny job proves the driver, cuFFT and the kernel compiler all work
+        a = cp.arange(1024, dtype=cp.float32)
+        f = cp.fft.fft(a.astype(cp.complex64))
+        if abs(float(cp.abs(f[0]).get()) - 523776.0) > 1.0:
+            raise RuntimeError("GPU FFT gave a wrong answer")
+        cp.cuda.Stream.null.synchronize()
+        return info
+    except Exception as e:  # noqa: BLE001 - old driver, no card, ...
+        return GpuInfo(reason=f"the NVIDIA card couldn't be used ({type(e).__name__}: {e})"[:300])
+
+
+def info() -> GpuInfo:
+    global _info, _xp
+    with _lock:
+        if _info is None:
+            _info = _probe()
+            if _info.ok and not _info.fake:
+                import cupy as cp
+                _xp = cp
+        return _info
+
+
+def available() -> bool:
+    return info().ok
+
+
+def enabled() -> bool:
+    return _enabled and available()
+
+
+def set_enabled(on: bool) -> None:
+    global _enabled
+    _enabled = bool(on)
+    _notify()
+
+
+def xp():
+    """The array module for GPU work (cupy; numpy when faked). Only call when available()."""
+    info()
+    return _xp
+
+
+def use_fake_gpu(on: bool = True) -> None:
+    """Tests: pretend numpy is the GPU, so every GPU code path runs here."""
+    global _info, _xp, _enabled
+    with _lock:
+        _decisions.clear()
+        _tuning_done.clear()
+        _enabled = True
+        if on:
+            _info = GpuInfo(ok=True, name="Fake GPU (numpy)", fake=True, cuda="-", driver="-", sm="-")
+            _xp = np
+        else:
+            _info = None
+            _xp = None
+
+
+def to_device(a):
+    x = _xp
+    if x is np or x is None:
+        return np.asarray(a)
+    return x.asarray(a)
+
+
+def to_host(a) -> np.ndarray:
+    if isinstance(a, np.ndarray):
+        return a
+    return a.get()
+
+
+def is_device(a) -> bool:
+    return _xp is not None and _xp is not np and isinstance(a, _xp.ndarray)
+
+
+def sync() -> None:
+    x = _xp
+    if x is not None and x is not np:
+        x.cuda.get_current_stream().synchronize()
+
+
+# One upload of each radio block, shared by every job that runs on it in the radio thread.
+_shared = threading.local()
+
+
+def shared_upload(iq: np.ndarray):
+    """Device copy of a host IQ block; the same block isn't uploaded twice (per thread)."""
+    c = getattr(_shared, "c", None)
+    if c is not None and c[0] is iq and c[1] == iq.size:
+        return c[2]
+    d = to_device(np.ascontiguousarray(iq, np.complex64))
+    _shared.c = (iq, iq.size, d)
+    return d
+
+
+def free_memory() -> None:
+    """Hand cached GPU memory back (after a mode stops)."""
+    x = _xp
+    if x is not None and x is not np:
+        try:
+            x.get_default_memory_pool().free_all_blocks()
+            x.get_default_pinned_memory_pool().free_all_blocks()
+            x.fft.config.get_plan_cache().clear()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# --------------------------------------------------------------------------
+# Decisions
+# --------------------------------------------------------------------------
+def rate_bucket(fs: float) -> str:
+    """Sample rates are grouped so a decision covers nearby rates."""
+    for r in (2.5e6, 5e6, 10.5e6, 16.5e6):
+        if fs <= r:
+            return f"{int(round(r / 1e6))}M"
+    return "20M"
+
+
+def key(op: str, fs: float, extra="") -> str:
+    return f"{op}|{rate_bucket(fs)}|{extra}"
+
+
+def use_gpu(op: str, k: str) -> bool:
+    """Should this job run on the GPU now? False until the tuner has measured it."""
+    if not enabled():
+        return False
+    d = _decisions.get(k)
+    if d is None:
+        d = _nearest(op, k)
+    return bool(d and d.get("gpu") and d.get("ok", True))
+
+
+def _nearest(op: str, k: str):
+    # same op and rate bucket, any extra: use the one measured for the closest size
+    parts = k.split("|")
+    best = None
+    for kk, d in _decisions.items():
+        p = kk.split("|")
+        if p[0] == op and p[1] == parts[1]:
+            try:
+                dist = abs(math.log2(max(1, int(p[2]))) - math.log2(max(1, int(parts[2]))))
+            except (ValueError, IndexError):
+                dist = 0 if p[2:] == parts[2:] else 99
+            if best is None or dist < best[0]:
+                best = (dist, d)
+    return best[1] if best else None
+
+
+def decisions() -> dict[str, dict]:
+    return dict(_decisions)
+
+
+def tuning_done() -> bool:
+    return _tuning_done.is_set()
+
+
+def on_change(fn) -> None:
+    _listeners.append(fn)
+
+
+def _notify() -> None:
+    for fn in list(_listeners):
+        try:
+            fn()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# --------------------------------------------------------------------------
+# Tuner
+# --------------------------------------------------------------------------
+def _cache_path() -> str:
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "HackRF Studio", "gpu_tuning.json")
+
+
+def _signature() -> str:
+    i = info()
+    return f"{i.name}|{i.driver}|{i.cuda}|{__version__}"
+
+
+def _bench(fn, x, reps: int, budget_s: float = 0.4) -> float:
+    """Median wall time (ms) of fn(x); the GPU queue is drained so its time is real."""
+    times = []
+    t_end = time.perf_counter() + budget_s
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        fn(x)
+        sync()
+        times.append((time.perf_counter() - t0) * 1e3)
+        if time.perf_counter() > t_end and len(times) >= 3:
+            break
+    times.sort()
+    return times[len(times) // 2]
+
+
+def _close(a, b, rtol: float) -> bool:
+    a = np.asarray(a)
+    b = np.asarray(b)
+    if a.shape != b.shape:
+        return False
+    if a.size == 0:
+        return True
+    scale = float(np.max(np.abs(b))) + 1e-12
+    return float(np.max(np.abs(a - b))) <= rtol * scale
+
+
+@dataclass
+class Job:
+    """One configuration to tune: make(force) builds a fresh object forced to "cpu" or "gpu";
+    run(obj, x) returns its output (host arrays) for comparison."""
+    op: str
+    key: str
+    label: str
+    make: object
+    run: object
+    n: int
+    rtol: float = 2e-3
+    reps: int = 8
+    blocks: int = 3            # blocks fed before timing (state warm-up, cuFFT plans)
+    extra: dict = field(default_factory=dict)
+
+
+def default_jobs() -> list[Job]:
+    """The configurations the app really uses."""
+    from . import dsp
+    from .decoders.acars import Channelizer
+    jobs: list[Job] = []
+    for fs in (2e6, 4e6, 8e6, 10e6, 20e6):
+        n = max(16384, int(fs * 0.02)) // 1024 * 1024
+        for nfft in (2048, 8192, 65536):
+            if n < 2 * nfft:
+                continue
+            jobs.append(Job("psd", key("psd", fs, nfft), f"Waterfall FFT {nfft} at {fs / 1e6:g} Msps",
+                            make=lambda force, nfft=nfft: dsp.PsdComputer(nfft, force=force),
+                            run=lambda o, x: o.compute(x), n=n, rtol=0.01, extra={"ref": True}))
+        for mode in ("WFM", "NFM"):
+            jobs.append(Job("demod", key("demod", fs, mode), f"Listening filter {mode} at {fs / 1e6:g} Msps",
+                            make=lambda force, fs=fs, mode=mode: dsp.Demodulator(fs, mode, 0.17 * fs, force=force),
+                            run=lambda o, x: o.process(x), n=n, rtol=2e-2))
+        for c in (1, 8, 32):
+            offs = list(np.linspace(-0.35 * fs, 0.35 * fs, c)) if c > 1 else [0.1 * fs]
+            jobs.append(Job("chz", key("chz", fs, c), f"Filter bank {c} channel{'s' if c > 1 else ''} at "
+                                                       f"{fs / 1e6:g} Msps",
+                            make=lambda force, fs=fs, offs=offs: Channelizer(fs, offs, force=force),
+                            run=lambda o, x: o.process(x), n=n, rtol=5e-3))
+    for fs in (8e6, 10e6, 20e6):
+        jobs.append(Job("fpv", key("fpv", fs, ""), f"FPV video at {fs / 1e6:g} Msps",
+                        make=lambda force, fs=fs: _fpv_front(fs, force),
+                        run=lambda o, x: o(x), n=int(fs * 0.04), rtol=2e-2, reps=5))
+    return jobs
+
+
+def _fpv_front(fs, force):
+    from . import fpv
+    return lambda x: fpv.video_front(x, fs, 0.0, force=force)
+
+
+class Tuner:
+    """Measures every job both ways in a background thread and fills the decision table."""
+
+    def __init__(self, jobs=None, progress=None, use_cache: bool = True):
+        self.jobs = jobs
+        self.progress = progress
+        self.use_cache = use_cache
+        self.thread: threading.Thread | None = None
+        self.log: list[str] = []
+
+    def start(self) -> None:
+        if not available():
+            _tuning_done.set()
+            return
+        self.thread = threading.Thread(target=self.run, name="gpu-tuner", daemon=True)
+        self.thread.start()
+
+    def run(self) -> None:
+        if not available():
+            _tuning_done.set()
+            self.log = [f"No GPU: {info().reason}"]
+            return
+        try:
+            if self.use_cache and self._load():
+                return
+            jobs = self.jobs if self.jobs is not None else default_jobs()
+            rng = np.random.default_rng(1)
+            results = {}
+            for i, j in enumerate(jobs):
+                if self.progress:
+                    self.progress(i, len(jobs), j.label)
+                try:
+                    results[j.key] = self._tune(j, rng)
+                except Exception as e:  # noqa: BLE001 - a job that fails on the GPU stays on the CPU
+                    results[j.key] = {"gpu": False, "ok": False, "label": j.label, "error": str(e)[:200]}
+                _decisions[j.key] = results[j.key]
+                self.log.append(self._line(j.key, results[j.key]))
+            self._save(results)
+            free_memory()
+        finally:
+            _tuning_done.set()
+            _notify()
+
+    @staticmethod
+    def _line(k, d) -> str:
+        if d.get("error"):
+            return f"{d.get('label', k)}: processor (GPU failed: {d['error']})"
+        if not d.get("ok", True):
+            return f"{d.get('label', k)}: processor (GPU result didn't match)"
+        return (f"{d.get('label', k)}: {'GPU' if d['gpu'] else 'processor'} "
+                f"(processor {d['cpu_ms']:.2f} ms, GPU {d['gpu_ms']:.2f} ms)")
+
+    def _tune(self, j: Job, rng) -> dict:
+        n = j.n
+        blocks = [(rng.standard_normal(n) + 1j * rng.standard_normal(n)).astype(np.complex64) * 0.05
+                  for _ in range(j.blocks + 1)]
+        # a few strong tones so filters have something real to pass
+        t = np.arange(n)
+        for b in blocks:
+            for f in (0.013, 0.1, -0.21, 0.33):
+                b += (0.3 * np.exp(2j * np.pi * f * t)).astype(np.complex64)
+        cpu, gpu = j.make("cpu"), j.make("gpu")
+        ref = j.make("ref") if j.extra.get("ref") else cpu   # same maths as the GPU, on the processor
+        out_c = out_g = None
+        for b in blocks:
+            out_c = j.run(ref, b)
+            out_g = j.run(gpu, b)
+            if ref is not cpu:
+                j.run(cpu, b)
+        ok = _same(out_c, out_g, j.rtol)
+        x = blocks[-1]
+        cpu_ms = _bench(lambda x: j.run(cpu, x), x, j.reps)
+        gpu_ms = _bench(lambda x: j.run(gpu, x), x, j.reps)
+        # the GPU must win clearly: it also shares the card with the screen
+        return {"gpu": bool(ok and gpu_ms < 0.85 * cpu_ms), "ok": bool(ok), "cpu_ms": round(cpu_ms, 3),
+                "gpu_ms": round(gpu_ms, 3), "label": j.label}
+
+    def _load(self) -> bool:
+        try:
+            with open(_cache_path(), encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            return False
+        if d.get("signature") != _signature() or not isinstance(d.get("decisions"), dict):
+            return False
+        _decisions.update(d["decisions"])
+        self.log = [self._line(k, v) for k, v in d["decisions"].items()]
+        return True
+
+    def _save(self, results) -> None:
+        if info().fake:
+            return
+        try:
+            p = _cache_path()
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"signature": _signature(), "saved": time.time(), "decisions": results}, f, indent=1)
+        except OSError:
+            pass
+
+
+def _same(a, b, rtol) -> bool:
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_same(x, y, rtol) for x, y in zip(a, b))
+    if a is None or b is None:
+        return a is None and b is None
+    return _close(to_host(b) if not isinstance(b, np.ndarray) else b, a, rtol)
+
+
+def forget_tuning() -> None:
+    """Re-tune from scratch (Tools > GPU acceleration > Measure again)."""
+    _decisions.clear()
+    _tuning_done.clear()
+    try:
+        os.remove(_cache_path())
+    except OSError:
+        pass
+
+
+def summary() -> str:
+    i = info()
+    if not i.ok:
+        return f"Processor only: {i.reason}" if i.reason else "Processor only"
+    n_gpu = sum(1 for d in _decisions.values() if d.get("gpu"))
+    state = "on" if enabled() else "off"
+    tuned = (f", {n_gpu} of {len(_decisions)} jobs faster on it" if _decisions else
+             (", measuring..." if not tuning_done() else ""))
+    return f"GPU {state}: {i.name}{tuned}"

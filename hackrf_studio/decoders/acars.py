@@ -55,6 +55,7 @@ from numpy.lib.stride_tricks import as_strided
 from scipy import fft as sfft
 from scipy import signal
 
+from .. import accel
 from . import acars_labels as labels
 
 BAUD = 2400.0
@@ -381,8 +382,9 @@ class Channelizer:
     M = 128                   # bins kept per channel = output samples per FFT block * 4/3
     CUTOFF = 8e3
 
-    def __init__(self, fs: float, offsets, target: float = 20e3):
+    def __init__(self, fs: float, offsets, target: float = 20e3, force: str | None = None):
         self.fs = float(fs)
+        self.force = force            # "cpu" / "gpu" for the GPU tuner; None = ask accel
         D = 1 << max(0, int(math.floor(math.log2(self.fs / target))))
         self.D = D
         self.fs_out = self.fs / D
@@ -404,7 +406,20 @@ class Channelizer:
     def reset(self) -> None:
         self.buf = np.zeros(self.V, np.complex64)
 
+    def _gpu(self) -> bool:
+        if self.force is not None:
+            return self.force == "gpu"
+        return accel.use_gpu("chz", accel.key("chz", self.fs, len(self.k)))
+
     def process(self, x: np.ndarray) -> np.ndarray:
+        if self._gpu():
+            try:
+                return self._process_gpu(x)
+            except Exception:  # noqa: BLE001 - GPU out of memory etc.: carry on here
+                if self.force == "gpu":
+                    raise
+        if not isinstance(self.buf, np.ndarray):
+            self.buf = accel.to_host(self.buf)
         buf = np.concatenate([self.buf, np.asarray(x, np.complex64)])
         nfr = (buf.size - self.V) // self.L
         C = len(self.k)
@@ -423,6 +438,34 @@ class Channelizer:
         y = sfft.ifft(Y, axis=2)[:, :, self.drop:]                # (nfr, C, L/D)
         self.buf = buf[nfr * self.L:].copy()
         return np.ascontiguousarray(y.transpose(1, 0, 2).reshape(C, -1)).astype(np.complex64, copy=False)
+
+    def _process_gpu(self, x) -> np.ndarray:
+        """The same filter bank on the GPU: one batched FFT for every channel at once."""
+        xp = accel.xp()
+        g = getattr(self, "_g", None)
+        if g is None:
+            self._g = g = {"idx": accel.to_device(self.idx), "H": accel.to_device(self.H),
+                           "k": accel.to_device(self.karr.astype(np.float64))}
+        xd = accel.shared_upload(x) if isinstance(x, np.ndarray) else x
+        buf = xp.concatenate([accel.to_device(self.buf).astype(xp.complex64, copy=False), xd])
+        nfr = (buf.size - self.V) // self.L
+        C = len(self.k)
+        if nfr <= 0:
+            self.buf = buf
+            return np.zeros((C, 0), np.complex64)
+        from numpy.lib.stride_tricks import as_strided as np_strided
+        strided = np_strided if xp is np else xp.lib.stride_tricks.as_strided
+        fr = strided(buf, shape=(nfr, self.N), strides=(self.L * buf.itemsize, buf.itemsize))
+        X = xp.fft.fft(fr, axis=1)
+        Y = X[:, g["idx"]] * g["H"]                               # (nfr, C, M)
+        m = (self.frame + xp.arange(nfr)) % self.N
+        ph = (xp.outer(m.astype(xp.float64), g["k"]) * self.L) % self.N
+        Y *= xp.exp(-2j * np.pi * ph / self.N).astype(xp.complex64)[:, :, None]
+        self.frame = int((self.frame + nfr) % self.N)
+        y = xp.fft.ifft(Y, axis=2)[:, :, self.drop:]
+        self.buf = buf[nfr * self.L:].copy()
+        out = xp.ascontiguousarray(y.transpose(1, 0, 2).reshape(C, -1)).astype(xp.complex64, copy=False)
+        return accel.to_host(out)
 
 
 # --------------------------------------------------------------------------

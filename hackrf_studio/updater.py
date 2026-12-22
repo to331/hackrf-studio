@@ -18,9 +18,9 @@ import zipfile
 from dataclasses import dataclass
 
 from . import __version__
+from .edition import ASSET_NAME, EXE_NAME
 
 REPO = "to331/hackrf-studio"
-ASSET_NAME = "HackRF-Studio-Windows.zip"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 USER_AGENT = f"HackRFStudio/{__version__} (+https://github.com/{REPO})"
@@ -91,15 +91,15 @@ def prepare_update(zip_path: str) -> str:
     with zipfile.ZipFile(zip_path) as z:
         z.extractall(work)
     for root, _dirs, files in os.walk(work):
-        if "HackRF Studio.exe" in files:
+        if EXE_NAME in files:
             return root
-    raise RuntimeError("The downloaded update doesn't contain HackRF Studio.exe.")
+    raise RuntimeError(f"The downloaded update doesn't contain {EXE_NAME}.")
 
 
 def launch_installer_and_quit(new_dir: str) -> None:
     """Windows .exe build only: copy `new_dir` over this app once it exits, then restart it."""
     dst = app_dir()
-    exe = os.path.join(dst, "HackRF Studio.exe")
+    exe = os.path.join(dst, EXE_NAME)
     bat = os.path.join(os.path.dirname(new_dir), "apply_update.bat")
     with open(bat, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
         f.write(

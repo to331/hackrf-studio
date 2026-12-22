@@ -19,6 +19,26 @@ def _setup_frozen_paths():
     if hasattr(os, "add_dll_directory"):
         os.add_dll_directory(base)
     os.environ["PATH"] = base + os.pathsep + os.environ.get("PATH", "")
+    # GPU edition: CuPy finds the bundled CUDA libraries and headers through CUDA_PATH
+    cuda = os.path.join(base, "cuda")
+    if os.path.isdir(cuda):
+        os.environ["CUDA_PATH"] = cuda
+        cbin = os.path.join(cuda, "bin")
+        if hasattr(os, "add_dll_directory") and os.path.isdir(cbin):
+            os.add_dll_directory(cbin)
+        os.environ["PATH"] = cbin + os.pathsep + os.environ["PATH"]
+        # compiled GPU kernels are kept between runs
+        os.environ.setdefault("CUPY_CACHE_DIR", os.path.join(
+            os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "HackRF Studio", "cupy_cache"))
+
+
+def _is_gpu_edition() -> bool:
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+    try:
+        with open(os.path.join(base, "edition.txt"), encoding="utf-8") as f:
+            return f.read().strip().lower() == "gpu"
+    except OSError:
+        return False
 
 
 def _report_crash():
@@ -26,7 +46,8 @@ def _report_crash():
     try:
         d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "HackRF Studio")
         os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "crash.log"), "w", encoding="utf-8") as f:
+        with open(os.path.join(d, "crash-gpu.log" if _is_gpu_edition() else "crash.log"), "w",
+                  encoding="utf-8") as f:
             f.write(text)
     except OSError:
         pass
@@ -192,6 +213,51 @@ def _self_test(out_path: str) -> int:
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)
+
+    def gpu_paths():
+        # every GPU code path, run on numpy, must match the processor's results
+        from hackrf_studio import accel
+        import numpy as np
+        from hackrf_studio import dsp
+        from hackrf_studio.decoders.acars import Channelizer
+        accel.use_fake_gpu(True)
+        try:
+            rng = np.random.default_rng(0)
+            x = (rng.standard_normal(400384) + 1j * rng.standard_normal(400384)).astype(np.complex64)
+            a, b = Channelizer(20e6, [1e6, -3e6], force="cpu"), Channelizer(20e6, [1e6, -3e6], force="gpu")
+            ya, yb = a.process(x), b.process(x)
+            err = float(np.max(np.abs(ya - yb)) / np.max(np.abs(ya)))
+            d1, d2 = dsp.Demodulator(20e6, "WFM", 2e6, force="cpu"), dsp.Demodulator(20e6, "WFM", 2e6, force="gpu")
+            e2 = float(np.max(np.abs(d1.process(x) - d2.process(x))))
+            if err > 1e-4 or e2 > 2e-2:
+                raise RuntimeError(f"mismatch {err:.2g} {e2:.2g}")
+            return f"match ({err:.1g}, {e2:.1g})"
+        finally:
+            accel.use_fake_gpu(False)
+    check("GPU code paths", gpu_paths)
+
+    if _is_gpu_edition():
+        def cuda_bundle():
+            base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+            import glob
+            cb = os.path.join(base, "cuda", "bin")
+            need = ("cufft64_*.dll", "nvrtc64_*.dll", "cudart64_*.dll")
+            missing = [n for n in need if not glob.glob(os.path.join(cb, n))]
+            if missing:
+                raise RuntimeError(f"missing in cuda/bin: {missing}")
+            if not os.path.isfile(os.path.join(base, "cuda", "include", "cuda_runtime.h")):
+                raise RuntimeError("CUDA headers missing")
+            import cupy
+            return f"CuPy {cupy.__version__}, CUDA libraries bundled"
+        check("CuPy and CUDA libraries", cuda_bundle)
+
+        def gpu_device():
+            from hackrf_studio import accel
+            i = accel.info()
+            if not i.ok:
+                raise RuntimeError(i.reason)
+            return f"{i.name}, {i.cores} cores, CUDA {i.cuda}"
+        check("NVIDIA card (none on the build server)", gpu_device, required=False)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return 0 if ok else 1
@@ -206,6 +272,17 @@ if __name__ == "__main__":
         i = sys.argv.index("--self-test")
         out = sys.argv[i + 1] if i + 1 < len(sys.argv) else "self-test.txt"
         sys.exit(_self_test(out))
+    if "--gpu-benchmark" in sys.argv:
+        # times every job on the GPU and the processor and writes what it picked
+        i = sys.argv.index("--gpu-benchmark")
+        out = sys.argv[i + 1] if i + 1 < len(sys.argv) else "gpu-benchmark.txt"
+        from hackrf_studio import accel
+        inf = accel.info()
+        t = accel.Tuner(use_cache=False)
+        t.run()
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(f"{inf}\n{accel.summary()}\n" + "\n".join(t.log) + "\n")
+        sys.exit(0)
     try:
         from hackrf_studio.app import main
         main()

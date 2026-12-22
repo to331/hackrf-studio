@@ -1,0 +1,24 @@
+HackRF Studio GPU (receive only)
+
+This is the GPU edition. It is a separate app from the standard HackRF Studio, so
+both can be installed side by side and compared:
+
+  - Unzip it to its own folder, for example
+        %LOCALAPPDATA%\Programs\HackRF Studio GPU
+    (not over the standard HackRF Studio folder).
+  - Run "HackRF Studio GPU.exe". The first time, it offers to add Desktop and
+    Start menu shortcuts named "HackRF Studio GPU".
+  - Your frequency list, recordings and logs are shared with the standard app.
+    Settings start as a copy of the standard app's and are then kept separately.
+  - Help > Check for updates updates only the GPU edition.
+
+It uses an NVIDIA graphics card (CUDA) for the heavy work: the waterfall, the
+listening filters, the multi-channel decoders (trunking, ACARS, railroad, EOT,
+trunk scanner) and FPV video. On start it times each job on the card and on the
+processor, checks both give the same answer, and uses whichever is faster. The
+status bar shows the card; Tools > GPU acceleration shows each job, has the
+on/off switch and "Measure again".
+
+Needs an NVIDIA card (GTX 900 series or newer) and a driver from 2023 or newer.
+Without one, everything runs on the processor, like the standard app.
+If it fails to start, the error is in %APPDATA%\HackRF Studio\crash-gpu.log.

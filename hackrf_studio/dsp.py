@@ -10,6 +10,8 @@ import math
 import numpy as np
 from scipy import signal
 
+from . import accel
+
 AUDIO_RATE = 48_000
 
 
@@ -46,6 +48,24 @@ class Mixer:
         self.phase = float((self.phase + step * n) % (2.0 * math.pi))
         return y
 
+    def process_dev(self, x):
+        """Same as process() for an array on the GPU (the oscillator is cached there)."""
+        if self.offset == 0.0:
+            return x
+        xp = accel.xp()
+        n = x.size
+        step = -2.0 * math.pi * self.offset / self.fs
+        c = getattr(self, "_dcache", None)
+        if c is None or c[0] != n or c[1] != step:
+            if self._cache is None or self._cache[0] != n or self._cache[1] != step:
+                osc = np.exp(1j * step * np.arange(n, dtype=np.float64)).astype(np.complex64)
+                self._cache = (n, step, osc)
+            self._dcache = c = (n, step, accel.to_device(self._cache[2]))
+        y = x * c[2]
+        y *= xp.complex64(complex(math.cos(self.phase), math.sin(self.phase)))
+        self.phase = float((self.phase + step * n) % (2.0 * math.pi))
+        return y
+
 
 class FirDecimator:
     """Stateful polyphase FIR low-pass + decimate-by-D.
@@ -69,6 +89,8 @@ class FirDecimator:
         self.n0 = self.Lp - 1  # index (into hist+x) of next output's newest sample
 
     def process(self, x: np.ndarray) -> np.ndarray:
+        if not isinstance(self.hist, np.ndarray):
+            self.hist = accel.to_host(self.hist)
         xx = np.concatenate((self.hist, x.astype(np.complex64, copy=False)))
         m = xx.size
         d, q = self.D, self.Q
@@ -96,6 +118,44 @@ class FirDecimator:
         self.n0 = self.n0 + k * d - (m - keep)
         self.hist = xx[m - keep:].copy() if keep else np.zeros(0, np.complex64)
         return y
+
+    def process_dev(self, x):
+        """process() on the GPU: the same outputs, from one FFT convolution of the block."""
+        xp = accel.xp()
+        hist = accel.to_device(self.hist)
+        xx = xp.concatenate((hist.astype(xp.complex64, copy=False), x.astype(xp.complex64, copy=False)))
+        m = xx.size
+        d = self.D
+        k = 0 if m - 1 < self.n0 else (m - 1 - self.n0) // d + 1
+        if k > 0:
+            nf = _fast_len(m + self.Lp - 1)
+            h = getattr(self, "_hf", None)
+            if h is None or h[0] != nf:
+                taps = np.zeros(self.Lp, np.float32)
+                for r, b in enumerate(self.branches):
+                    taps[r::d] = b
+                self._hf = h = (nf, xp.fft.fft(xp.asarray(taps.astype(np.complex64)), nf))
+            full = xp.fft.ifft(xp.fft.fft(xx, nf) * h[1])
+            y = full[self.n0: self.n0 + (k - 1) * d + 1: d].astype(xp.complex64)
+        else:
+            y = xp.zeros(0, xp.complex64)
+        keep = self.Lp - 1
+        self.n0 = self.n0 + k * d - (m - keep)
+        self.hist = xx[m - keep:].copy() if keep else xp.zeros(0, xp.complex64)
+        return y
+
+
+def _fast_len(n: int) -> int:
+    """Smallest 2^a * 3^b >= n (sizes cuFFT and numpy both do quickly)."""
+    best = 1 << max(0, (n - 1).bit_length())
+    p3 = 1
+    while p3 < best:
+        v = p3
+        while v < n:
+            v *= 2
+        best = min(best, v)
+        p3 *= 3
+    return best
 
 
 def lowpass_taps(cutoff_norm: float, transition_norm: float) -> np.ndarray:
@@ -144,6 +204,20 @@ class DecimationChain:
         for st in self.stages:
             x = st.process(x)
         return x
+
+    GPU_MIN = 32768      # stages with fewer input samples than this run on the processor
+
+    def process_dev(self, x) -> np.ndarray:
+        """Input on the GPU; the big early stages run there, the small late ones here."""
+        on_dev = True
+        for st in self.stages:
+            if on_dev and x.size >= self.GPU_MIN:
+                x = st.process_dev(x)
+            else:
+                if on_dev:
+                    x, on_dev = accel.to_host(x), False
+                x = st.process(x)
+        return accel.to_host(x) if on_dev else x
 
 
 class Resampler:
@@ -211,8 +285,9 @@ class Demodulator:
     """Channelize at `offset_hz` from the IQ centre and demodulate to audio."""
 
     def __init__(self, fs: float, mode: str = "WFM", offset_hz: float = 0.0,
-                 bandwidth: float | None = None, deemph_tau: float = 75e-6):
+                 bandwidth: float | None = None, deemph_tau: float = 75e-6, force: str | None = None):
         self.fs = float(fs)
+        self.force = force                     # "cpu" / "gpu" (GPU tuner); None = ask accel
         self.mode = mode
         self.deemph_tau = deemph_tau
         self.bandwidth = bandwidth or MODES[mode][1]
@@ -274,8 +349,16 @@ class Demodulator:
         self._build()
 
     # -- processing --------------------------------------------------------
+    def _gpu(self) -> bool:
+        if self.force is not None:
+            return self.force == "gpu"
+        return accel.use_gpu("demod", accel.key("demod", self.fs, self.mode if self.mode in ("WFM", "NFM") else "NFM"))
+
     def process(self, iq: np.ndarray) -> np.ndarray:
-        x = self.chain.process(self.mixer.process(iq))
+        if self._gpu() and iq.size >= DecimationChain.GPU_MIN:
+            x = self.chain.process_dev(self.mixer.process_dev(accel.shared_upload(iq)))
+        else:
+            x = self.chain.process(self.mixer.process(iq))
         if x.size == 0:
             return np.zeros(0, np.float32)
         p = float(np.mean(np.abs(x) ** 2)) + 1e-20
@@ -321,7 +404,20 @@ _windows: dict[int, np.ndarray] = {}
 
 
 def psd_db(iq: np.ndarray, nfft: int, max_frames: int = 16) -> np.ndarray | None:
-    """Averaged, fft-shifted power spectrum in dBFS for one block of IQ."""
+    """Averaged, fft-shifted power spectrum in dBFS for one block of IQ.
+
+    With a GPU that the tuner found faster, every sample of the block is used
+    (50 % overlapping frames) instead of `max_frames` of them: same levels, a much
+    smoother noise floor, so weak signals stand out more."""
+    if iq.size >= 2 * nfft and accel.use_gpu("psd", accel.key("psd", iq.size / 0.02, nfft)):
+        try:
+            return _psd_gpu(iq, nfft)
+        except Exception:  # noqa: BLE001 - out of GPU memory etc.: this block on the processor
+            pass
+    return _psd_cpu(iq, nfft, max_frames)
+
+
+def _psd_cpu(iq: np.ndarray, nfft: int, max_frames: int = 16) -> np.ndarray | None:
     frames = min(iq.size // nfft, max_frames)
     if frames < 1:
         return None
@@ -335,4 +431,63 @@ def psd_db(iq: np.ndarray, nfft: int, max_frames: int = 16) -> np.ndarray | None
     seg = iq[idx] * w
     spec = np.fft.fftshift(np.fft.fft(seg, axis=1), axes=1)
     p = np.mean(np.abs(spec) ** 2, axis=0) / (np.sum(w) ** 2)
+    return (10.0 * np.log10(p + 1e-20)).astype(np.float32)
+
+
+_dwindows: dict[int, object] = {}
+_PSD_CHUNK = 1 << 23          # complex samples per GPU FFT batch (64 MB)
+
+
+def _psd_gpu(iq: np.ndarray, nfft: int, all_frames: bool = True) -> np.ndarray | None:
+    xp = accel.xp()
+    x = accel.shared_upload(iq)
+    hop = nfft // 2 if all_frames else max(nfft, (iq.size - nfft) // 15 or nfft)
+    nfr = (x.size - nfft) // hop + 1
+    if nfr < 1:
+        return None
+    w = _dwindows.get(nfft)
+    if w is None:
+        if nfft not in _windows:
+            _windows[nfft] = signal.windows.blackmanharris(nfft).astype(np.float32)
+        w = _dwindows[nfft] = (accel.to_device(_windows[nfft]), float(np.sum(_windows[nfft]) ** 2))
+    win, norm = w
+    from numpy.lib.stride_tricks import as_strided as np_strided
+    strided = np_strided if xp is np else xp.lib.stride_tricks.as_strided
+    acc = xp.zeros(nfft, xp.float32)
+    per = max(1, _PSD_CHUNK // nfft)
+    for f0 in range(0, nfr, per):
+        nf = min(per, nfr - f0)
+        base = x[f0 * hop:]
+        seg = strided(base, shape=(nf, nfft), strides=(hop * base.itemsize, base.itemsize)) * win
+        sp = xp.fft.fft(seg, axis=1)
+        acc += (sp.real * sp.real + sp.imag * sp.imag).sum(axis=0)
+    p = xp.fft.fftshift(acc / (nfr * norm))
+    return accel.to_host((10.0 * xp.log10(p + 1e-20)).astype(xp.float32))
+
+
+class PsdComputer:
+    """psd_db with a fixed size and a forced place to run (for the GPU tuner and tests)."""
+
+    def __init__(self, nfft: int, force: str | None = None, max_frames: int = 16):
+        self.nfft, self.force, self.max_frames = int(nfft), force, max_frames
+
+    def compute(self, iq: np.ndarray):
+        if self.force == "gpu":
+            return _psd_gpu(iq, self.nfft)
+        if self.force == "ref":                  # the processor doing exactly what the GPU does
+            return _psd_ref(iq, self.nfft)
+        if self.force == "cpu":
+            return _psd_cpu(iq, self.nfft, self.max_frames)
+        return psd_db(iq, self.nfft, self.max_frames)
+
+
+def _psd_ref(iq: np.ndarray, nfft: int) -> np.ndarray | None:
+    hop = nfft // 2
+    nfr = (iq.size - nfft) // hop + 1
+    if nfr < 1:
+        return None
+    w = signal.windows.blackmanharris(nfft).astype(np.float32)
+    idx = (np.arange(nfr) * hop)[:, None] + np.arange(nfft)[None, :]
+    sp = np.fft.fft(iq[idx] * w, axis=1)
+    p = np.fft.fftshift((np.abs(sp) ** 2).sum(axis=0) / (nfr * np.sum(w) ** 2))
     return (10.0 * np.log10(p + 1e-20)).astype(np.float32)

@@ -55,6 +55,7 @@ jobs:
           python tests/test_trunk_digital.py
           python tests/test_imbe.py
           python tests/test_scanner.py
+          python tests/test_gpu.py
 
       - name: Check tag matches app version
         if: github.event_name == 'release'
@@ -88,3 +89,64 @@ jobs:
         with:
           tag_name: ${{ github.event.release.tag_name }}
           files: HackRF-Studio-Windows.zip
+
+  # The GPU edition: the same app plus CuPy and the CUDA libraries, built as a separate
+  # "HackRF Studio GPU" that installs next to the standard one.
+  build-gpu:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          environment-file: environment-gpu.yml
+          activate-environment: hackrf-studio-gpu
+
+      - name: Fix PySide6 / conda ICU clash
+        run: python tools/fix_qt_dll_conflict.py
+
+      - name: Self-tests
+        run: |
+          python tests/test_core.py
+          python tests/test_gpu.py
+          python -c "import cupy; print('CuPy', cupy.__version__)"
+
+      - name: Check tag matches app version
+        if: github.event_name == 'release'
+        run: |
+          v=$(python -c "import hackrf_studio; print(hackrf_studio.__version__)")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != app version $v"; exit 1; }
+
+      - name: Build with PyInstaller
+        env:
+          HACKRF_EDITION: gpu
+        run: |
+          python -m pip install "pyinstaller>=6.10"
+          pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/hackrf_studio.spec
+          cp "packaging/READ ME FIRST.txt" HackRF_Frequency_Database.xlsx "dist/HackRF Studio GPU/"
+          cp "packaging/READ ME FIRST - GPU.txt" "dist/HackRF Studio GPU/"
+
+      - name: Check the bundle
+        run: |
+          "dist/HackRF Studio GPU/HackRF Studio GPU.exe" --self-test "$PWD/self-test.txt"; rc=$?
+          cat self-test.txt; du -sh "dist/HackRF Studio GPU"; exit $rc
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist/HackRF Studio GPU" -DestinationPath HackRF-Studio-GPU-Windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HackRF-Studio-GPU-Windows
+          path: HackRF-Studio-GPU-Windows.zip
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: HackRF-Studio-GPU-Windows.zip
