@@ -140,6 +140,19 @@ def _self_test(out_path: str) -> int:
                 raise FileNotFoundError(f)
         return "433/915 MHz sensors, weather balloons, ACARS, phone remote, other radios"
 
+    def v07():
+        import numpy as np
+        from hackrf_studio import camfinder, railroad, replay, scrubback, sigid
+        from hackrf_studio.decoders import activity, eot, p25
+        assert p25.parse_tsbk(p25.tsbk_group_grant(1001, 7, p25.channel_id(1, 2)))["talkgroup"] == 1001
+        assert eot.sim_burst(48e3, 0).size and railroad.aar_freq(53) == 160.905e6
+        assert activity.KINDS and camfinder.oui_lookup is not None and replay.DECODERS
+        b = scrubback.ScrubBuffer(minutes=1, iq_seconds=1)
+        b.push(np.full(256, -80.0), 100e6, 2e6)
+        t = np.arange(20000) / 2e6
+        r = sigid.identify(np.exp(2j * np.pi * 1e4 * t).astype(np.complex64), 2e6, 100e6)
+        return f"P25 trunking, EOT/railroad, activity, camera finder, replay, history, identifier ({r['modulation']})"
+
     def sweep():
         from hackrf_studio.survey import find_hackrf_sweep
         p = find_hackrf_sweep()
@@ -166,6 +179,7 @@ def _self_test(out_path: str) -> int:
     check("0.5 features", v05)
     check("other radios' drivers", radios, required=False)
     check("0.6 features", v06)
+    check("0.7 features", v07)
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)

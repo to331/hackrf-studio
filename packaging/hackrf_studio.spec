@@ -68,7 +68,11 @@ a = Analysis(
                    "hackrf_studio.decoders.sonde_fec", "hackrf_studio.decoders.sonde_rs41",
                    "hackrf_studio.decoders.sonde_lms6", "hackrf_studio.sonde_view", "hackrf_studio.decoders.acars",
                    "hackrf_studio.decoders.acars_labels", "hackrf_studio.acars_view", "hackrf_studio.webremote",
-                   "hackrf_studio.remote_view"],
+                   "hackrf_studio.remote_view", "hackrf_studio.decoders.p25", "hackrf_studio.trunk_view",
+                   "hackrf_studio.decoders.eot", "hackrf_studio.decoders.activity", "hackrf_studio.decoders.rxqueue",
+                   "hackrf_studio.railroad", "hackrf_studio.rail_view", "hackrf_studio.camfinder",
+                   "hackrf_studio.camfinder_view", "hackrf_studio.replay", "hackrf_studio.scrubback",
+                   "hackrf_studio.sigid"],
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )

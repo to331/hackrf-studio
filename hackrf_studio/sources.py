@@ -584,6 +584,7 @@ class SimulatedSource(IQSource):
     ISM_FREQ = 433.92e6
     SONDE_FREQ = 404.8e6
     ACARS_FREQ = 131.55e6
+    P25_FREQ = 851.0125e6
     _LRPT: dict = {}
 
     def _lrpt_loop(self, fs: float):
@@ -637,13 +638,33 @@ class SimulatedSource(IQSource):
         for key, f, period, phase, make, amp in (
                 ("ism", self.ISM_FREQ, 3.0, 0.7, self._ism_burst, -45),
                 ("sonde", self.SONDE_FREQ, 1.0, 0.1, self._sonde_burst, -65),
-                ("acars", self.ACARS_FREQ, 5.0, 2.2, self._acars_burst, -40)):
+                ("acars", self.ACARS_FREQ, 5.0, 2.2, self._acars_burst, -40),
+                ("p25", self.P25_FREQ, 0.5, 0.3, self._v07_burst("p25"), -40),
+                ("eot", 457.9375e6, 4.0, 1.3, self._v07_burst("eot"), -50),
+                ("hot", 452.9375e6, 9.0, 3.1, self._v07_burst("hot"), -50),
+                ("rail", 160.905e6, 12.0, 2.0, self._v07_burst("rail"), -50),
+                ("ptc", 220.5125e6, 2.0, 0.4, self._v07_burst("ptc"), -50),
+                ("toll", 915.75e6, 1.5, 0.2, self._v07_burst("toll"), -50),
+                ("fob433", 433.95e6, 7.0, 4.4, self._v07_burst("fob433"), -45)):
             if self._in_band(f, fs):
                 try:
-                    x = self._add_bursts(x, t, n, fs, key, f, period, phase, make, amp, cache=key == "ism")
+                    x = self._add_bursts(x, t, n, fs, key, f, period, phase, make, amp, cache=key not in ("sonde", "acars"))
                 except Exception:
                     pass
         return x
+
+    def _v07_burst(self, kind: str):
+        def make(fs_: float, k: int):
+            from . import railroad
+            from .decoders import activity, eot, p25
+            if kind == "p25":
+                return p25.sim_burst(fs_, k)
+            if kind in ("eot", "hot"):
+                return eot.sim_burst(fs_, 2 * k + (kind == "hot"))
+            if kind == "rail":
+                return railroad.sim_defect_call(fs_, k)
+            return activity.sim_burst(fs_, kind, k)
+        return make
 
     def _ism_burst(self, fs_: float, k: int):
         from .decoders import ism

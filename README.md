@@ -17,6 +17,10 @@ A receive-only desktop app for the **HackRF One** on Windows (also runs on macOS
 - **Weather balloons** (radiosondes, 400–406 and 1680 MHz): position, height, temperature, track and predicted landing on the map
 - **ACARS** aircraft text messages (129–137 MHz), with positions on the map
 - **Phone remote**: use the app from your phone's browser on the same Wi-Fi (spectrum, tuning, audio, map), PIN-protected
+- **Trunking**: P25 control channels: talkgroup activity, call log and talkgroup names (unencrypted systems; encrypted calls only show as "encrypted"; no voice yet)
+- **Railroad & vehicles**: train End-of-Train / Head-of-Train telemetry, railroad channels with every defect-detector call saved as a clip, and activity (only *that* something transmitted) for PTC, toll tags and key fobs
+- **Camera finder**: finds analog video transmitters and Wi-Fi cameras nearby, with a strength meter to walk to them
+- **History**: scroll back through the last 10 minutes of waterfall and save a slice of the last seconds as an IQ recording; **Decode a recording** runs any saved IQ file through the decoders; **Identify** guesses what a signal is
 - **Other radios**: RTL-SDR, Airspy R2/Mini and HF+, SDRplay, LimeSDR, ADALM-Pluto and bladeRF work too; tabs a radio can't handle are greyed out
 - **Simulator** source so you can try everything without the radio plugged in
 
@@ -105,6 +109,14 @@ python -m hackrf_studio          # add --sim to start in the simulator
 
 **📱 Phone remote tab**: **Turn on remote access** and open the address it shows on your phone (same Wi-Fi). You get the spectrum, tuning, presets, receivers on/off, gains and the live map, and *Listen* plays the audio on the phone. A PIN keeps others out; untick *Allow control* to let the phone only watch. Windows may ask once to allow the app through the firewall (choose *Private networks*).
 
+**📻 Trunking tab**: type your county's P25 control-channel frequency (RadioReference.com lists them) and press Start. You get the system (WACN, system, site), every talkgroup that's active with its frequency and the radio ID that keyed up, and a call log. Import talkgroup names from a CSV or a RadioReference export, or double-click to name them. Encrypted talkgroups show only as "encrypted"; the app never tries to decrypt them. Listening to the voice itself isn't in yet.
+
+**🚂 Railroad & vehicles tab**: *End-of-Train* decodes the box on the last car (457.9375 MHz) and the locomotive's commands (452.9375 MHz): unit number, brake-pipe pressure, motion, marker light, battery. *Railroad channels* watches the AAR channels (160.215–161.565 MHz) and saves each transmission, such as a defect detector's spoken report, as a WAV clip you can play. *Activity* shows only when PTC (220 MHz), toll-tag readers (915 MHz) or key fobs (315/433 MHz) transmit: time, channel and strength. It never shows or keeps tag IDs or fob codes.
+
+**📷 Camera finder tab**: sweeps 900 MHz, 1.2, 2.4 and 5.8 GHz for analog video transmitters and listens on 2.4 GHz Wi-Fi for devices from camera makers or sending a steady video-like stream. Pick one and *Track* it: the meter (and tone) gets stronger as you get closer. It only detects; it doesn't show encrypted video. Many cameras use Wi-Fi modes this receiver can't read, so it can miss some.
+
+**⏪ History tab**: the waterfall of the last 10 minutes; drag the slider back to see what you missed. Click a spot from the last 30 seconds to *Save IQ* there or *Identify* it. **Tools > Decode a recording…** runs a saved IQ file through every decoder that fits it (ADS-B, AIS, ACARS, sensors, balloons, LoRa, P25, End-of-Train). **Tools > Identify the signal I'm tuned to** guesses the modulation and what the signal probably is.
+
 **Other radios**: pick yours under *Device*. The drivers for RTL-SDR, Airspy, Airspy HF+, LimeSDR, ADALM-Pluto and bladeRF come with the app (on Windows the RTL-SDR and Airspy still need the WinUSB driver from Zadig, like the HackRF). SDRplay radios need SDRplay's own API installed first (free from sdrplay.com; its licence doesn't let us bundle it) and the SoapySDRPlay3 module. Each radio offers only the sample rates it supports; tabs it can't use at all (e.g. FPV video and Remote ID on an RTL-SDR) are greyed out, and modes that need more than it can do say so when you start them. The gain sliders set the radio's overall gain.
 
 **🎞 Recordings tab**: everything in the recordings folder (IQ, audio, video, snapshots, weather pictures, logs) with frequency, date, length and size. Double-click an IQ recording to play it back in the app; other files open in their usual program. Rename, delete (to the Recycle Bin) and show in folder from the buttons or the right-click menu.
@@ -121,6 +133,7 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 - *Open the frequency database in Excel*: opens your own copy in `Documents\HackRF Studio` (app updates don't overwrite it). Add rows or change names there, save, then
 - *Import frequencies from Excel or CSV…*: adds the rows that aren't in the app yet to *My frequencies*; rows the app already has are skipped, so you can import the whole database again after each edit. Columns: Frequency (MHz), Mode, Name, Notes, Bandwidth (kHz).
 - *Export My frequencies to Excel or CSV…*
+- *Reset layout*: puts the Controls and Frequencies panels, the tabs and the window size back where they start (handy when a panel got dragged off or closed). Nothing else changes.
 - *Restore default settings…*: puts every setting (frequency, mode, sample rate, gains, volume, recordings folder, map location, decoder/scanner/survey/drone/video options, window layout) back to stock and restarts the app. My frequencies, your recordings and your copy of the database are kept. (*Reset radio* only touches the radio and the gains.)
 
 **Recording and playback**

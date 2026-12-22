@@ -41,6 +41,7 @@ class RadioEngine:
         self.video = None    # fpv.VideoDecoder while the FPV video viewer runs
         self.tool = None     # another radio-thread helper with step(engine, src, iq): FPV channel
                              # scan or the signal finder's strength meter (rfmeter.py)
+        self.scrub = None    # scrubback.ScrubBuffer: keeps the last seconds of IQ for the History tab
         self.extra = None    # a narrowband receiver with process(iq) and gap(): weather satellite
                              # pictures (decoders/lrpt.py) or LoRa/Meshtastic (decoders/lora.py)
         self.decoders = DecoderHub()
@@ -302,6 +303,12 @@ class RadioEngine:
 
                 if self.iq_rec is not None:
                     self.iq_rec.push(iq)
+                scrub = self.scrub
+                if scrub is not None:
+                    try:
+                        scrub.push_iq(iq, src.center_freq, fs)
+                    except Exception:  # noqa: BLE001 - history is optional
+                        self.scrub = None
 
                 adsb = self.adsb
                 if adsb is not None:

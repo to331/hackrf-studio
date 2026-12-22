@@ -8,6 +8,8 @@ import sys
 import threading
 import time
 
+import numpy as np
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import __version__, radios, updater
@@ -155,6 +157,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.setWindowIcon(QtGui.QIcon(ICON))
         self._build_menu()
         self._build_status()
+        self._default_layout = (self.saveState(), self.size())
         self._load_settings()
         self.src_combo.currentIndexChanged.connect(self.on_radio_changed)
 
@@ -442,6 +445,11 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addAction("Export My frequencies to Excel or CSV…", self.presets.export_dialog)
         t.addAction("Open the frequency database in Excel", self.open_database)
         t.addSeparator()
+        t.addAction("Reset layout", self.on_reset_layout)
+        t.addSeparator()
+        t.addAction("Decode a recording…", lambda: self.open_replay())
+        t.addAction("Identify the signal I'm tuned to", self.identify_here)
+        t.addSeparator()
         t.addAction("Restore default settings…", self.on_restore_defaults)
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
@@ -705,6 +713,8 @@ class MainWindow(QtWidgets.QMainWindow):
         s = self.settings
         if s.value("geometry"):
             self.restoreGeometry(s.value("geometry"))
+        if s.value("window_state"):
+            self.restoreState(s.value("window_state"))
         self.dir_edit.setText(s.value("rec_dir", os.path.join(os.path.expanduser("~"), "HackRF Recordings")))
         radio = s.value("radio", "hackrf")
         if radio not in ("hackrf", "sim"):
@@ -734,6 +744,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         s = self.settings
         s.setValue("geometry", self.saveGeometry())
+        s.setValue("window_state", self.saveState())
         s.setValue("rec_dir", self.dir_edit.text())
         s.setValue("rate_idx", self.rate_combo.currentIndex())
         s.setValue("radio", self.src_combo.currentData())
@@ -1106,8 +1117,171 @@ class MainWindow(QtWidgets.QMainWindow):
         self.remote_view.allowControlChanged.connect(
             lambda on: self.remote is not None and self.remote.set_allow_control(on))
         self.tabs.addTab(self.remote_view, "📱 Phone remote")
+        self._build_v07_tabs()
         if self.remote_view.autostart_enabled():
             QtCore.QTimer.singleShot(1500, lambda: self.remote_view.toggle.setChecked(True))
+
+    def on_reset_layout(self):
+        """Put the panels, tabs and window size back the way they start (settings are kept)."""
+        state, size = self._default_layout
+        self.showNormal()
+        self.restoreState(state)
+        for d in self.findChildren(QtWidgets.QDockWidget):
+            d.setFloating(False)
+            d.show()
+        self.resize(size)
+        scr = (self.screen() or QtGui.QGuiApplication.primaryScreen()).availableGeometry()
+        self.move(scr.center() - self.rect().center())
+        self.tabs.setCurrentIndex(0)
+        self.settings.remove("geometry")
+        self.settings.remove("window_state")
+        self.status("Layout reset: panels and window are back where they start.", 6000)
+
+    def _build_v07_tabs(self):
+        from . import railroad as RR
+        from .camfinder_view import CameraFinderView
+        from .decoders import activity as ACT, eot as E
+        from .decoders.p25 import TrunkTracker
+        from .rail_view import RailView
+        from .scrubback import ScrubBackView, ScrubBuffer
+        from .trunk_view import TrunkView
+        self.trunk_tracker = TrunkTracker()
+        self.trunk = TrunkView(self.trunk_tracker, self.settings)
+        self.trunk.startRequested.connect(self.start_p25)
+        self.trunk.stopRequested.connect(lambda: self._stop_kind("p25", self.trunk))
+        self.tabs.addTab(self.trunk, "📻 Trunking")
+        self.eot_tracker, self.clip_tracker, self.act_tracker = E.EotTracker(), RR.ClipTracker(), ACT.ActivityTracker()
+        self.rail = RailView(self.eot_tracker, self.clip_tracker, self.act_tracker, self.settings)
+        self.rail.eot.startRequested.connect(self.start_eot)
+        self.rail.eot.stopRequested.connect(lambda: self._stop_kind("eot", self.rail.eot))
+        self.rail.channels.startRequested.connect(self.start_rail)
+        self.rail.channels.stopRequested.connect(lambda: self._stop_kind("rail", self.rail.channels))
+        self.rail.channels.squelchChanged.connect(
+            lambda d: self._extra_kind == "rail" and setattr(self.engine.extra, "squelch_db", d))
+        self.rail.channels.listenRequested.connect(lambda hz: self.freq_box.setValue(hz / 1e6))
+        self.rail.activity.startRequested.connect(self.start_activity)
+        self.rail.activity.stopRequested.connect(lambda: self._stop_kind("activity", self.rail.activity))
+        self.tabs.addTab(self.rail, "🚂 Railroad && vehicles")
+        self.camfinder = CameraFinderView(self.settings)
+        self.camfinder.startRequested.connect(self.start_camfinder)
+        self.camfinder.stopRequested.connect(self.stop_camfinder)
+        self.camfinder.watchVideoRequested.connect(self._camfinder_watch)
+        self.tabs.addTab(self.camfinder, "📷 Camera finder")
+        self.scrub = ScrubBuffer()
+        self.engine.scrub = self.scrub
+        self.history = ScrubBackView(self.scrub, self.settings, folder=self.dir_edit.text())
+        self.history.identified.connect(self._show_identified)
+        self.history.saved.connect(lambda p: self.status(f"Saved {os.path.basename(p)}", 8000))
+        self.tabs.addTab(self.history, "⏪ History")
+        self._replay_dialogs = []
+
+    def start_p25(self, chans):
+        from .decoders import p25
+        try:
+            center, fs, planned = p25.plan_tuning(list(chans), self._rates())
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "Trunking", str(e))
+            self.trunk.set_running(False)
+            return
+        self._start_planned("p25", self.trunk, center, fs, planned, lambda fs_, ch: p25.P25Receiver(fs_, ch),
+                            gains=(32, 30, False))
+
+    def start_eot(self, kinds):
+        from .decoders import eot as E
+        try:
+            center, fs, ch = E.plan_tuning(list(kinds), self._rates())
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "End-of-Train", str(e))
+            self.rail.eot.set_running(False)
+            return
+        self._start_planned("eot", self.rail.eot, center, fs, ch, lambda fs_, c: E.EotReceiver(fs_, c),
+                            gains=(32, 30, False))
+
+    def start_rail(self, req):
+        from . import railroad as RR
+        try:
+            center, fs, ch = RR.plan_tuning(req["channels"], self._rates())
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "Railroad", str(e))
+            self.rail.channels.set_running(False)
+            return
+        self._start_planned("rail", self.rail.channels, center, fs, ch, lambda fs_, c: RR.DefectDetectorRecorder(
+            fs_, c, req["folder"], req["squelch_db"], monitor=req.get("monitor", False)), gains=(32, 30, False))
+
+    def start_activity(self, req):
+        from .decoders import activity as ACT
+        center, fs, _ = ACT.plan_tuning(req["kind"], req.get("wide", False))
+        src_center = [center]
+
+        def make(fs_, _c):
+            s = self.engine.source
+            return ACT.ActivityMonitor(fs_, req["kind"], s.center_freq if isinstance(s, FileSource) else src_center[0])
+        self._start_planned("activity", self.rail.activity, center, fs, [], make, gains=(24, 20, False))
+
+    # camera finder (runs on engine.tool at 20 Msps, like the drone modes)
+    def start_camfinder(self, o: dict):
+        from .camfinder import CameraFinder
+        self._stop_other_modes("cam")
+        src = self.engine.source
+        if isinstance(src, FileSource):
+            f = CameraFinder(bands=o.get("bands", ()), wifi_channels=o.get("wifi_channels", []), tunable=False)
+        else:
+            src = self._ensure_wide(2437e6)
+            if src is None:
+                self.camfinder.attach(None)
+                return
+            if isinstance(src, SoapySource):
+                self._mode_gains(32, 30, False)
+            f = CameraFinder(bands=o.get("bands", ()), wifi_channels=o.get("wifi_channels", []))
+        self.engine.tool = f
+        self.camfinder.attach(f)
+        self.status("Camera finder: sweeping for video transmitters and camera Wi-Fi.", 8000)
+
+    def stop_camfinder(self, leave: bool = True):
+        from .camfinder import CameraFinder
+        if isinstance(self.engine.tool, CameraFinder):
+            self.engine.tool = None
+        self.camfinder.attach(None)
+        self._restore_user_gains()
+        if leave:
+            self._leave_wide()
+
+    def _camfinder_watch(self, hz: float):
+        self.stop_camfinder(leave=False)
+        self.tabs.setCurrentWidget(self.fpv_view)
+        self.start_video(hz)
+
+    # decode a recording / identify
+    def open_replay(self, path: str | None = None):
+        from .replay import ReplayDialog
+        d = ReplayDialog(self, self.dir_edit.text(), self.settings)
+        self._replay_dialogs = [x for x in self._replay_dialogs if x.isVisible()] + [d]
+        if path:
+            d.open_file(path)
+        d.show()
+
+    def identify_here(self):
+        from . import sigid
+        e = self.engine
+        if e.source is None:
+            QtWidgets.QMessageBox.information(self, "Identify", "Start the radio first, then tune to the signal.")
+            return
+        f = e.listen_freq
+        bw = max(25e3, float(self._bandwidth() or 25e3))
+        t1 = time.time()
+        got = self.scrub.extract_iq(t1 - 0.6, t1 - 0.1, f - 2 * bw, f + 2 * bw)
+        if got is None:
+            self.status("No recent IQ to identify yet: let the radio run a second and try again.", 8000)
+            return
+        iq, center, fs, _t = got
+        self._show_identified(sigid.identify(iq, fs, center, f))
+
+    def _show_identified(self, res: dict):
+        from . import sigid
+        lines = [sigid.summary_line(res), ""]
+        for c in (res.get("candidates") or [])[:5]:
+            lines.append(f"{c['confidence'] * 100:.0f}%  {c['name']}: {c['reason']}")
+        QtWidgets.QMessageBox.information(self, "Signal identifier", "\n".join(lines))
 
     # generic start/stop for the receivers on engine.extra
     def _stop_kind(self, kind: str, view):
@@ -1199,6 +1373,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 for m in rx.take_messages():
                     self.acars_tracker.handle(m)
                 self.acars.refresh(rx.stats())
+            elif kind == "p25":
+                for m in rx.take_messages():
+                    self.trunk_tracker.handle(m)
+                self.trunk.refresh(rx.stats())
+            elif kind in ("eot", "rail", "activity"):
+                tr = {"eot": self.eot_tracker, "rail": self.clip_tracker, "activity": self.act_tracker}[kind]
+                for ev in rx.take_events():
+                    tr.handle(ev)
+                if kind == "rail":
+                    a = rx.take_audio()
+                    if a is not None:
+                        self.audio.write(a)
+                self.rail.panel(kind).refresh(rx.stats())
         except Exception as e:  # noqa: BLE001
             self.status(f"Receiver update failed: {type(e).__name__}: {e}", 8000)
 
@@ -1342,7 +1529,9 @@ class MainWindow(QtWidgets.QMainWindow):
         """Stop whatever else runs and tune the HackRF to `center` at `fs`. Returns the source or None."""
         if not self._radio_check(center, fs, {"weather": "Weather satellites", "lora": "LoRa",
                                               "ism": "Sensors", "sonde": "Weather balloons",
-                                              "acars": "ACARS"}.get(kind, "This mode")):
+                                              "acars": "ACARS", "p25": "P25 trunking", "eot": "End-of-Train",
+                                              "rail": "Railroad recorder",
+                                              "activity": "Activity monitor"}.get(kind, "This mode")):
             return None
         self._stop_other_modes("")
         self._stop_extra()
@@ -1401,9 +1590,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 for f in rx.take_frames():
                     self.mesh_tracker.handle(f)
             self.lora.set_running(False)
-        elif kind in ("ism", "sonde", "acars"):
+        elif kind in ("ism", "sonde", "acars", "p25", "eot", "rail", "activity"):
             self._tick_v06()
-            {"ism": self.sensors, "sonde": self.sonde, "acars": self.acars}[kind].set_running(False)
+            {"ism": self.sensors, "sonde": self.sonde, "acars": self.acars, "p25": self.trunk,
+             "eot": self.rail.eot, "rail": self.rail.channels, "activity": self.rail.activity}[kind].set_running(False)
         if rx is not None:
             try:
                 rx.close()
@@ -1569,7 +1759,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.stop_drones(leave=False)
         if keep != "video" and self.engine.video is not None:
             self.stop_video(leave=False)
-        if keep != "tool" and self.engine.tool is not None:
+        if keep != "tool" and keep != "cam" and self.engine.tool is not None:
             self.stop_tool(leave=False)
         if leave:
             self._leave_wide()
@@ -1857,6 +2047,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if isinstance(tool, PowerTrack):
             self.finder.set_tracking(False)
             self.audio.clear()
+        if hasattr(self, "camfinder") and tool is not None and type(tool).__name__ == "CameraFinder":
+            self.camfinder.attach(None)
         if leave:
             self._leave_wide()
 
@@ -2055,7 +2247,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rate_combo.setCurrentIndex(i if i >= 0 else self.rate_combo.count() - 1)
         self.rate_combo.blockSignals(False)
         tabs = {"fpv": self.fpv_view, "drones": self.drones_view, "weather": self.weather, "lora": self.lora,
-                "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars}
+                "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars, "camfinder": self.camfinder}
         for key, w in tabs.items():
             i = self.tabs.indexOf(w)
             if i < 0:
@@ -2403,6 +2595,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if (self.view.center, self.view.rate) != (e.source.center_freq, e.source.sample_rate):
                 self._sync_view()
             self.view.push(spectra)
+            try:
+                self.scrub.push(np.array(spectra), e.source.center_freq, e.source.sample_rate)
+            except Exception:  # noqa: BLE001 - rows of different FFT sizes in one tick
+                pass
             if self.remote is not None:
                 self.remote.push_spectrum(spectra[-1], e.source.center_freq, e.source.sample_rate)
             if self.aircraft.heat_on and self._ticks % 15 == 0:
