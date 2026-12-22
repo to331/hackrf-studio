@@ -411,11 +411,15 @@ def test_names_csv():
 # --------------------------------------------------------------------------
 # view
 # --------------------------------------------------------------------------
+_APP = None
+
+
 def test_trunk_view_offscreen():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6 import QtCore, QtWidgets
     from hackrf_studio.trunk_view import TrunkView
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    global _APP
+    app = _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # outlives the widgets
     tmp = tempfile.mkdtemp()
     ini = os.path.join(tmp, "s.ini")
     settings = QtCore.QSettings(ini, QtCore.QSettings.IniFormat)
@@ -473,6 +477,53 @@ def test_trunk_view_offscreen():
     assert abs(v2.freq_box.value() - 769.40625) < 1e-6
     v._clear()
     assert v.tg_table.rowCount() == 0 and v.call_table.rowCount() == 0 and tr.name(1001) == "Fire Dispatch"
+    assert v.add_many("851.0125c 851.2625\n 852.3375 , 70000.1 abc") == 3 and len(v.control_channels()) == 3
+    import shiboken6                     # free the widgets now, not during interpreter shutdown
+    shiboken6.delete(v)
+    shiboken6.delete(v2)
+
+
+
+def test_multi_control_channels_and_call_log():
+    import csv
+    import tempfile
+    fs = 2e6
+    f1, f2 = 851.0125e6, 851.5625e6
+    centre, fs2, chans = P.plan_tuning([f1, f2], [2e6])
+    assert fs2 == 2e6 and len(chans) == 2
+    x = np.zeros(int(1.6 * fs), np.complex64)
+    for ch in chans:
+        b = P.sim_burst(fs, 0)
+        t = np.arange(b.size) / fs
+        x[:b.size] += b * np.exp(2j * np.pi * ch["freq_offset"] * t).astype(np.complex64)
+        b = P.sim_burst(fs, 1)
+        t = np.arange(b.size) / fs
+        x[int(0.6 * fs):int(0.6 * fs) + b.size] += b * np.exp(2j * np.pi * ch["freq_offset"] * t).astype(np.complex64)
+    rx = P.P25Receiver(fs, chans, threaded=False)
+    for i in range(0, x.size, 100000):
+        rx.process(x[i:i + 100000])
+    msgs = rx.take_messages()
+    assert {round(m["freq"]) for m in msgs} == {round(f1), round(f2)}
+    tr = P.MultiTrunkTracker()
+    tr.log_dir = tempfile.mkdtemp()
+    tr.set_name(1001, "Fire Dispatch")
+    for m in msgs:
+        tr.handle(m)
+    snap = tr.snapshot()
+    assert len(snap["systems"]) == 2 and len(tr.system_line().splitlines()) == 2
+    sites = {c["site"] for c in snap["calls"]}
+    assert len(sites) == 2, sites
+    names = {g["talkgroup"]: g["name"] for g in snap["talkgroups"]}
+    assert names.get(1001) == "Fire Dispatch"
+    assert tr.logged == 0 or tr.logged < tr.counts["calls"]     # calls still going aren't logged yet
+    tr.flush_log(force=True)
+    logs = os.listdir(tr.log_dir)
+    assert len(logs) == 1 and logs[0].startswith("p25_calls_")
+    with open(os.path.join(tr.log_dir, logs[0]), newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == tr.logged == tr.counts["calls"] and rows[0]["time"].count(":") == 2
+    assert any(r["name"] == "Fire Dispatch" for r in rows)
+    assert {r["heard_on"] for r in rows} == sites
 
 
 if __name__ == "__main__":

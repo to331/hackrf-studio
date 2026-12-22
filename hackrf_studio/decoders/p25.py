@@ -1190,3 +1190,195 @@ class TrunkTracker:
         if s.get("control_freq"):
             parts.append(f"control {s['control_freq'] / 1e6:.5f} MHz")
         return " · ".join(parts)
+
+
+class MultiTrunkTracker:
+    """Several control channels at once (sites or systems), one TrunkTracker each so that each keeps
+    its own band plan.  Same interface as TrunkTracker; talkgroups are merged across sites and calls
+    and talkgroups carry "site" (the control channel they were heard on)."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.names: dict[int, str] = {}
+        self.subs: dict[float, TrunkTracker] = {}
+        self._versions = 0
+        self._extra_version = 0
+        self.log_dir: str | None = None     # set to keep a daily CSV of every call (talkgroup hit)
+        self.logged = 0
+        self._pending: list = []            # calls waiting to be logged once they've ended
+        self._now = 0.0
+
+    # ---- routing
+    def _sub(self, freq) -> TrunkTracker:
+        key = round(float(freq or 0.0), -2)
+        t = self.subs.get(key)
+        if t is None:
+            t = TrunkTracker()
+            t.names = self.names
+            self.subs[key] = t
+            self._extra_version += 1
+        return t
+
+    def handle(self, msg: dict) -> None:
+        with self.lock:
+            t = self._sub(msg.get("freq"))
+            key = round(float(msg.get("freq") or 0.0), -2)
+        before = t.counts["calls"]
+        t.handle(msg)
+        new = t.counts["calls"] - before
+        self._now = max(self._now, float(msg.get("time") or time.time()))
+        if new > 0 and self.log_dir:
+            with t.lock:
+                calls = list(t.calls)[:new]
+            with self.lock:
+                self._pending += [(c, t, key) for c in reversed(calls)]
+        self.flush_log()
+
+    def flush_log(self, force: bool = False) -> None:
+        """Write the calls that have ended (no update for CALL_GAP_S), so the row has the final
+        source unit, frequency, encryption and length.  force=True writes everything (on stop)."""
+        if not self._pending:
+            return
+        now = max(self._now, time.time()) if not force else float("inf")
+        with self.lock:
+            done = [p for p in self._pending if now - p[0]["last"] > TrunkTracker.CALL_GAP_S]
+            self._pending = [p for p in self._pending if p not in done]
+        for c, t, key in done:
+            if self.log_dir:
+                self._log_call(dict(c), t, self._site(key, dict(t.system)))
+
+    LOG_HEADER = ["date", "time", "talkgroup", "name", "source_unit", "frequency_mhz", "length_s",
+                  "encrypted", "emergency", "heard_on"]
+
+    def _log_call(self, c: dict, t: TrunkTracker, site: str) -> None:
+        """One row per call in <log_dir>/p25_calls_YYYY-MM-DD.csv (local time)."""
+        import csv
+        import os
+        lt = time.localtime(c["time"])
+        path = os.path.join(self.log_dir, f"p25_calls_{time.strftime('%Y-%m-%d', lt)}.csv")
+        try:
+            os.makedirs(self.log_dir, exist_ok=True)
+            new_file = not os.path.exists(path)
+            f_hz = t.plan.freq(c["channel"])
+            with open(path, "a", newline="", encoding="utf-8") as fh:
+                w = csv.writer(fh)
+                if new_file:
+                    w.writerow(self.LOG_HEADER)
+                w.writerow([time.strftime("%Y-%m-%d", lt), time.strftime("%H:%M:%S", lt), c["talkgroup"],
+                            self.names.get(c["talkgroup"], ""), c.get("source") or "",
+                            f"{f_hz / 1e6:.5f}" if f_hz else channel_str(c["channel"]),
+                            f"{c['last'] - c['time']:.0f}", "yes" if c.get("encrypted") else "", "yes" if c.get("emergency") else "", site])
+            self.logged += 1
+        except OSError:
+            pass
+
+    @property
+    def version(self) -> int:
+        return self._extra_version + sum(t.version for t in list(self.subs.values()))
+
+    @property
+    def counts(self) -> dict:
+        out: dict = {}
+        for t in list(self.subs.values()):
+            with t.lock:
+                for k, v in t.counts.items():
+                    out[k] = out.get(k, 0) + v
+        return out
+
+    @property
+    def talkgroups(self) -> dict:
+        out: dict = {}
+        for t in list(self.subs.values()):
+            with t.lock:
+                for k, v in t.talkgroups.items():
+                    if k not in out or v["last"] > out[k]["last"]:
+                        out[k] = v
+        return out
+
+    # ---- names (shared by every site)
+    def _share_names(self):
+        for t in self.subs.values():
+            t.names = self.names
+        self._extra_version += 1
+
+    def name(self, tg: int) -> str:
+        return self.names.get(int(tg), "")
+
+    def set_name(self, tg: int, name: str) -> None:
+        with self.lock:
+            names = dict(self.names)
+            if str(name).strip():
+                names[int(tg)] = str(name).strip()
+            else:
+                names.pop(int(tg), None)
+            self.names = names
+            self._share_names()
+
+    def set_names(self, names: dict) -> None:
+        with self.lock:
+            self.names = {int(k): str(v) for k, v in names.items() if str(v).strip()}
+            self._share_names()
+
+    def load_names_csv(self, path: str) -> int:
+        t = TrunkTracker()
+        t.names = dict(self.names)
+        n = t.load_names_csv(path)
+        self.set_names(t.names)
+        return n
+
+    def save_names_csv(self, path: str) -> int:
+        t = TrunkTracker()
+        t.names = dict(self.names)
+        return t.save_names_csv(path)
+
+    def clear(self) -> None:
+        with self.lock:
+            self.subs = {}
+            self._extra_version += 1
+
+    # ---- views
+    @staticmethod
+    def _site(key: float, sysd: dict) -> str:
+        s = f"{key / 1e6:.5f}"
+        if sysd.get("site") is not None:
+            s += f" (site {sysd['site']})"
+        return s
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            subs = sorted(self.subs.items())
+        systems, tgs, calls, nb, idens = [], {}, [], [], []
+        for key, t in subs:
+            snap = t.snapshot()
+            site = self._site(key, snap["system"])
+            sysd = dict(snap["system"], site_label=site, control_freq=snap["system"].get("control_freq", key))
+            systems.append(sysd)
+            for g in snap["talkgroups"]:
+                g["site"] = site
+                old = tgs.get(g["talkgroup"])
+                if old is None:
+                    tgs[g["talkgroup"]] = g
+                else:
+                    total = old["count"] + g["count"]
+                    if g["last"] > old["last"]:
+                        g["first"] = min(g["first"], old["first"])
+                        g["active"] = g["active"] or old["active"]
+                        tgs[g["talkgroup"]] = g
+                    tgs[g["talkgroup"]]["count"] = total
+            for c in snap["calls"]:
+                c["site"] = site
+                calls.append(c)
+            nb += snap["neighbors"]
+            idens += snap["idens"]
+        calls.sort(key=lambda c: -c["time"])
+        return {"system": systems[0] if systems else {}, "systems": systems,
+                "talkgroups": sorted(tgs.values(), key=lambda d: -d["last"]), "calls": calls,
+                "neighbors": nb, "idens": idens}
+
+    def system_line(self) -> str:
+        with self.lock:
+            subs = sorted(self.subs.items())
+        if not subs:
+            return "No system heard yet"
+        lines = [t.system_line() for _k, t in subs]
+        return lines[0] if len(lines) == 1 else "\n".join(lines)

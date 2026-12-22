@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import datetime as _dt
 import json
+import os
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -31,6 +32,10 @@ HELP = ("<b>Finding a control channel</b>: look up your area's P25 system on Rad
         "On the waterfall a control channel is the signal that is on all the time. "
         "<b>Talkgroup names</b>: on RadioReference, export the system's talkgroups as CSV and import them "
         "here; double-click a name in the table to edit it. "
+        "<b>Several control channels</b>: add each one to the list (other sites or systems); all are "
+        "monitored at once when they fit in the radio's width (up to 20 MHz apart on a HackRF). "
+        "<b>Log</b>: every talkgroup call is saved with its date and time in "
+        "<i>Trunking\\p25_calls_&lt;date&gt;.csv</i> in your recordings folder (opens in Excel). "
         "<b>Antenna</b>: one cut for the band (about 8 cm for 800 MHz, 16 cm for 450 MHz, 50 cm for 150 MHz). "
         "Simulcast (LSM) systems may not decode.")
 
@@ -41,8 +46,8 @@ PRESETS = [("Choose an example…", None),
            ("UHF example: 453.2125 MHz", 453.2125e6),
            ("VHF example: 155.4750 MHz", 155.475e6)]
 
-TG_COLS = ["Talkgroup", "Name", "Last source", "Frequency (MHz)", "Calls", "Last seen", "Encrypted"]
-CALL_COLS = ["Time", "Talkgroup", "Name", "Source", "Frequency (MHz)", "Length (s)", "Encrypted"]
+TG_COLS = ["Talkgroup", "Name", "Last source", "Frequency (MHz)", "Calls", "Last seen", "Encrypted", "Heard on"]
+CALL_COLS = ["Time", "Talkgroup", "Name", "Source", "Frequency (MHz)", "Length (s)", "Encrypted", "Heard on"]
 SITE_COLS = ["System", "RFSS", "Site", "Control channel (MHz)", "Last heard"]
 MAX_CALL_ROWS = 500
 
@@ -139,7 +144,7 @@ class TrunkView(QtWidgets.QWidget):
         intro.setWordWrap(True)
         lv.addWidget(intro)
 
-        g = QtWidgets.QGroupBox("Control channel")
+        g = QtWidgets.QGroupBox("Control channels")
         form = QtWidgets.QFormLayout(g)
         self.freq_box = QtWidgets.QDoubleSpinBox()
         self.freq_box.setDecimals(5)
@@ -151,7 +156,27 @@ class TrunkView(QtWidgets.QWidget):
         except (TypeError, ValueError):
             self.freq_box.setValue(851.0125)
         self.freq_box.valueChanged.connect(self._freq_changed)
-        form.addRow("Frequency", self.freq_box)
+        add_row = QtWidgets.QHBoxLayout()
+        add_row.addWidget(self.freq_box, 1)
+        self.add_btn = QtWidgets.QPushButton("＋ Add")
+        self.add_btn.setToolTip("Add this control channel to the list. All of them are monitored at once\n"
+                                "when they fit in the radio's bandwidth (20 MHz on a HackRF).")
+        self.add_btn.clicked.connect(lambda: self.add_frequency(self.freq_box.value() * 1e6))
+        add_row.addWidget(self.add_btn)
+        form.addRow("Frequency", add_row)
+        self.chan_list = QtWidgets.QListWidget()
+        self.chan_list.setMaximumHeight(120)
+        self.chan_list.setToolTip("Control channels to monitor together. Select one and press Remove to drop it.")
+        form.addRow(self.chan_list)
+        self.del_btn = QtWidgets.QPushButton("Remove selected")
+        self.del_btn.clicked.connect(self._remove_selected)
+        self.paste_btn = QtWidgets.QPushButton("Add several…")
+        self.paste_btn.setToolTip("Paste a list of frequencies in MHz (e.g. copied from RadioReference).")
+        self.paste_btn.clicked.connect(self._paste_many)
+        row2 = QtWidgets.QHBoxLayout()
+        row2.addWidget(self.paste_btn)
+        row2.addWidget(self.del_btn)
+        form.addRow(row2)
         self.preset_combo = QtWidgets.QComboBox()
         for text, f in PRESETS:
             self.preset_combo.addItem(text, f)
@@ -215,19 +240,76 @@ class TrunkView(QtWidgets.QWidget):
         clear = QtWidgets.QPushButton("Clear")
         clear.setToolTip("Clears activity and system info (names are kept).")
         clear.clicked.connect(self._clear)
-        for b in (imp, exp, save, clear):
+        logs = QtWidgets.QPushButton("📂 Open call logs")
+        logs.setToolTip("The folder with the daily CSV logs of every talkgroup call.")
+        logs.clicked.connect(self._open_logs)
+        for b in (imp, exp, save, logs, clear):
             bar.addWidget(b)
         bar.addStretch(1)
         self.stat = QtWidgets.QLabel("")
         bar.addWidget(self.stat)
         right.addLayout(bar)
         h.addLayout(right, 1)
+        try:
+            for f in json.loads(str(settings.value("p25_control_list", "") or "[]")):
+                self.add_frequency(float(f))
+        except (ValueError, TypeError):
+            pass
         self._update_counts()
 
     # ---- control channel ----------------------------------------------------------------
     def control_channels(self) -> list[dict]:
-        f = round(self.freq_box.value() * 1e6)
-        return [{"freq": float(f), "label": f"P25 control {f / 1e6:.5f} MHz"}]
+        """Every listed control channel, or the frequency box when the list is empty."""
+        fs = self.frequencies() or [round(self.freq_box.value() * 1e6)]
+        return [{"freq": float(f), "label": f"P25 control {f / 1e6:.5f} MHz"} for f in fs]
+
+    def frequencies(self) -> list[float]:
+        return [float(self.chan_list.item(i).data(QtCore.Qt.UserRole)) for i in range(self.chan_list.count())]
+
+    def add_frequency(self, hz: float) -> None:
+        hz = float(round(hz / 125) * 125)
+        if any(abs(hz - f) < 1000 for f in self.frequencies()):
+            return
+        it = QtWidgets.QListWidgetItem(f"{hz / 1e6:.5f} MHz")
+        it.setData(QtCore.Qt.UserRole, hz)
+        self.chan_list.addItem(it)
+        self.chan_list.sortItems()
+        self._store_channels()
+
+    def add_many(self, text: str) -> int:
+        """Adds every frequency in MHz found in `text` (25-1300 MHz). Returns how many were added."""
+        import re
+        n = 0
+        for m in re.findall(r"\d{2,4}\.\d+", text):
+            f = float(m)
+            if 25.0 <= f <= 1300.0:
+                before = self.chan_list.count()
+                self.add_frequency(f * 1e6)
+                n += self.chan_list.count() - before
+        return n
+
+    def _paste_many(self):
+        text, ok = QtWidgets.QInputDialog.getMultiLineText(
+            self, "Add control channels", "Paste frequencies in MHz, one per line or separated by spaces:")
+        if ok and text.strip():
+            n = self.add_many(text)
+            self.stat.setText(f"Added {n} control channel{'s' if n != 1 else ''}.")
+
+    def _remove_selected(self):
+        for it in self.chan_list.selectedItems():
+            self.chan_list.takeItem(self.chan_list.row(it))
+        self._store_channels()
+
+    def _store_channels(self):
+        self.settings.setValue("p25_control_list", json.dumps(self.frequencies()))
+
+    def _open_logs(self):
+        d = getattr(self.tracker, "log_dir", None)
+        if not d:
+            QtWidgets.QMessageBox.information(self, "Call logs", "Start the trunking receiver once to create the log.")
+            return
+        os.makedirs(d, exist_ok=True)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(d))
 
     def set_frequency(self, hz: float) -> None:
         self.freq_box.setValue(float(hz) / 1e6)
@@ -255,6 +337,8 @@ class TrunkView(QtWidgets.QWidget):
         self.run_btn.setText("■ Stop trunking receiver" if self.running else "▶ Start trunking receiver")
         self.run_btn.blockSignals(False)
         self.freq_box.setEnabled(not self.running)
+        for w in (self.add_btn, self.del_btn, self.paste_btn, self.chan_list):
+            w.setEnabled(not self.running)
         self.preset_combo.setEnabled(not self.running)
         if not self.running:
             self._stats = None
@@ -436,7 +520,8 @@ class TrunkView(QtWidgets.QWidget):
                      (c.get("name", ""), None, False), (str(c["source"]) if c.get("source") else "", None, False),
                      (_mhz(c.get("freq")) or p25.channel_str(c.get("channel")), None, False),
                      (f"{c.get('duration', 0):.0f}", None, False),
-                     ("encrypted" if c.get("encrypted") else "", None, False)]
+                     ("encrypted" if c.get("encrypted") else "", None, False),
+                     (c.get("site", ""), None, False)]
             self._set_cells(t, r, cells)
             for col in range(t.columnCount()):
                 if c.get("emergency"):

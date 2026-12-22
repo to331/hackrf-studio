@@ -1141,11 +1141,11 @@ class MainWindow(QtWidgets.QMainWindow):
         from . import railroad as RR
         from .camfinder_view import CameraFinderView
         from .decoders import activity as ACT, eot as E
-        from .decoders.p25 import TrunkTracker
+        from .decoders.p25 import MultiTrunkTracker
         from .rail_view import RailView
         from .scrubback import ScrubBackView, ScrubBuffer
         from .trunk_view import TrunkView
-        self.trunk_tracker = TrunkTracker()
+        self.trunk_tracker = MultiTrunkTracker()
         self.trunk = TrunkView(self.trunk_tracker, self.settings)
         self.trunk.startRequested.connect(self.start_p25)
         self.trunk.stopRequested.connect(lambda: self._stop_kind("p25", self.trunk))
@@ -1177,10 +1177,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def start_p25(self, chans):
         from .decoders import p25
+        self.trunk_tracker.log_dir = os.path.join(self.dir_edit.text(), "Trunking")
         try:
             center, fs, planned = p25.plan_tuning(list(chans), self._rates())
         except ValueError as e:
-            QtWidgets.QMessageBox.information(self, "Trunking", str(e))
+            QtWidgets.QMessageBox.information(
+                self, "Trunking", "Those control channels are too far apart to hear at the same time "
+                f"(the radio covers {max(self._rates()) * 0.8 / 1e6:g} MHz at once). Remove the ones furthest "
+                f"from the others, or run them as separate groups.\n\n({e})")
             self.trunk.set_running(False)
             return
         self._start_planned("p25", self.trunk, center, fs, planned, lambda fs_, ch: p25.P25Receiver(fs_, ch),
@@ -1376,6 +1380,7 @@ class MainWindow(QtWidgets.QMainWindow):
             elif kind == "p25":
                 for m in rx.take_messages():
                     self.trunk_tracker.handle(m)
+                self.trunk_tracker.flush_log()
                 self.trunk.refresh(rx.stats())
             elif kind in ("eot", "rail", "activity"):
                 tr = {"eot": self.eot_tracker, "rail": self.clip_tracker, "activity": self.act_tracker}[kind]
@@ -1592,6 +1597,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.lora.set_running(False)
         elif kind in ("ism", "sonde", "acars", "p25", "eot", "rail", "activity"):
             self._tick_v06()
+            if kind == "p25":
+                self.trunk_tracker.flush_log(force=True)
             {"ism": self.sensors, "sonde": self.sonde, "acars": self.acars, "p25": self.trunk,
              "eot": self.rail.eot, "rail": self.rail.channels, "activity": self.rail.activity}[kind].set_running(False)
         if rx is not None:
