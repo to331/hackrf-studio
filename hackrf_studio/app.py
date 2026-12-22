@@ -17,7 +17,7 @@ from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
 from .audio import AudioOutput
-from . import accel, edition
+from . import accel, edition, skins
 from .catalog import TAB_MODES, find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
 from .decoders.hub import auto_decoders
@@ -180,6 +180,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(4000, lambda: self.check_updates(quiet=True))
 
         self._start_gpu()
+        self.set_skin(self.settings.value("skin", skins.DEFAULT))
         if edition.IS_GPU and updater.is_frozen() and not self.settings.value("gpu_shortcuts_asked", False, type=bool):
             QtCore.QTimer.singleShot(1500, self._offer_shortcuts)
 
@@ -460,6 +461,18 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addAction("GPU acceleration…", self.on_gpu_dialog)
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
+        sk = h.addMenu("Skin")
+        self._skin_group = QtGui.QActionGroup(self)
+        cur = self.settings.value("skin", skins.DEFAULT)
+        for sk_ in skins.SKINS:
+            act = sk.addAction(sk_.name)
+            act.setCheckable(True)
+            act.setChecked(sk_.key == cur)
+            act.setToolTip(sk_.blurb)
+            act.setData(sk_.key)
+            self._skin_group.addAction(act)
+            act.triggered.connect(lambda _c=False, k=sk_.key: self.set_skin(k))
+        sk.setToolTipsVisible(True)
         h.addAction("Release notes on GitHub", lambda: QtGui.QDesktopServices.openUrl(
             QtCore.QUrl(updater.RELEASES_PAGE)))
         h.addSeparator()
@@ -598,6 +611,35 @@ class MainWindow(QtWidgets.QMainWindow):
             return sys.executable, sys.argv[1:], os.path.dirname(sys.executable)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return sys.executable, ["-m", "hackrf_studio"] + sys.argv[1:], root
+
+    # ---- skins -------------------------------------------------------------------
+    def set_skin(self, key: str):
+        sk = skins.get(key)
+        self.settings.setValue("skin", sk.key)
+        skins.apply_app(QtWidgets.QApplication.instance(), sk)
+        skins.apply_spectrum(self.view, sk)
+        self.freq_box.setStyleSheet(skins.display_style(sk))
+        # Band survey: spectrum + its own waterfall
+        sv = self.survey
+        skins.apply_plot(sv.plot, sk)
+        skins.apply_plot(sv.wf, sk, grid=False)
+        skins.apply_image(sv.img, sk)
+        skins.apply_curve(sv.c_peak, sk, sk.peak)
+        skins.apply_curve(sv.c_avg, sk)
+        skins.apply_curve(sv.c_live, sk, sk.axis)   # grey, so it doesn't match Average
+        # Drone signal finder: spectrum + signal-strength sparkline
+        fv = self.finder
+        skins.apply_plot(fv.plot, sk)
+        skins.apply_plot(fv.spark, sk, grid=False)
+        skins.apply_curve(fv.c_peak, sk, sk.peak)
+        skins.apply_curve(fv.c_avg, sk)
+        skins.apply_curve(fv.spark_curve, sk)
+        # Weather satellites: constellation box (axes hidden, background only)
+        if getattr(self, "weather", None) is not None:
+            skins.apply_plot(self.weather.const, sk, grid=False)
+        for a in self._skin_group.actions():
+            a.setChecked(a.data() == sk.key)
+        self.status(f"Skin: {sk.name}. {sk.blurb}", 6000)
 
     # ---- GPU acceleration ------------------------------------------------------
     _gpuChanged = QtCore.Signal()

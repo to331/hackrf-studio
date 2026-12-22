@@ -61,15 +61,23 @@ def _report_crash():
 def _self_test(out_path: str) -> int:
     """Checks the bundle has everything (used by the release build). Writes a report."""
     lines, ok = [], True
+    # written as it goes, so a hard crash (a bad DLL) still shows which check it was in
+    import faulthandler
+    live = open(out_path + ".progress", "w", encoding="utf-8")
+    faulthandler.enable(live)
 
     def check(name, fn, required=True):
         nonlocal ok
+        live.write(f"...  {name}\n")
+        live.flush()
         try:
             lines.append(f"ok   {name}: {fn()}")
         except Exception as e:  # noqa: BLE001
             if required:
                 ok = False
             lines.append(f"{'FAIL' if required else 'WARN'} {name}: {type(e).__name__}: {e}")
+        live.write(lines[-1] + "\n")
+        live.flush()
 
     def soapy():
         import SoapySDR

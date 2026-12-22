@@ -461,11 +461,14 @@ class Channelizer:
         m = (self.frame + xp.arange(nfr)) % self.N
         ph = (xp.outer(m.astype(xp.float64), g["k"]) * self.L) % self.N
         Y *= xp.exp(-2j * np.pi * ph / self.N).astype(xp.complex64)[:, :, None]
-        self.frame = int((self.frame + nfr) % self.N)
         y = xp.fft.ifft(Y, axis=2)[:, :, self.drop:]
-        self.buf = buf[nfr * self.L:].copy()
         out = xp.ascontiguousarray(y.transpose(1, 0, 2).reshape(C, -1)).astype(xp.complex64, copy=False)
-        return accel.to_host(out)
+        out = accel.to_host(out)
+        # state changes only once the GPU work has succeeded, so a failure (e.g. out of
+        # memory) falls back to the processor path with the block not yet consumed
+        self.frame = int((self.frame + nfr) % self.N)
+        self.buf = buf[nfr * self.L:].copy()
+        return out
 
 
 # --------------------------------------------------------------------------

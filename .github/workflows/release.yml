@@ -133,7 +133,10 @@ jobs:
       - name: Check the bundle
         run: |
           "dist/HackRF Studio GPU/HackRF Studio GPU.exe" --self-test "$PWD/self-test.txt"; rc=$?
-          cat self-test.txt; du -sh "dist/HackRF Studio GPU"; exit $rc
+          echo "exit code $rc"; cat self-test.txt.progress || true; cat self-test.txt || true
+          cat "$APPDATA/HackRF Studio/crash-gpu.log" 2>/dev/null || true
+          ls "dist/HackRF Studio GPU/_internal/cuda/bin" || true
+          du -sh "dist/HackRF Studio GPU"; exit $rc
 
       - name: Zip
         shell: pwsh

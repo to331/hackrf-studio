@@ -355,9 +355,21 @@ class Demodulator:
         return accel.use_gpu("demod", accel.key("demod", self.fs, self.mode if self.mode in ("WFM", "NFM") else "NFM"))
 
     def process(self, iq: np.ndarray) -> np.ndarray:
+        x = None
         if self._gpu() and iq.size >= DecimationChain.GPU_MIN:
-            x = self.chain.process_dev(self.mixer.process_dev(accel.shared_upload(iq)))
-        else:
+            # the blocks replace (never modify) their state, so this snapshot lets a GPU
+            # failure (out of memory, driver reset) redo the block on the processor
+            snap = (self.mixer.phase, [(st.hist, st.n0) for st in self.chain.stages])
+            try:
+                x = self.chain.process_dev(self.mixer.process_dev(accel.shared_upload(iq)))
+            except Exception:  # noqa: BLE001
+                if self.force == "gpu":
+                    raise
+                self.mixer.phase = snap[0]
+                for st, (h, n0) in zip(self.chain.stages, snap[1]):
+                    st.hist, st.n0 = h, n0
+                x = None
+        if x is None:
             x = self.chain.process(self.mixer.process(iq))
         if x.size == 0:
             return np.zeros(0, np.float32)

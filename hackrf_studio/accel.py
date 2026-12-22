@@ -182,9 +182,11 @@ def free_memory() -> None:
     x = _xp
     if x is not None and x is not np:
         try:
+            # plans first: their work areas go back to the pool, which is then emptied
+            # (the plan cache is per thread, so this clears the calling thread's plans)
+            x.fft.config.get_plan_cache().clear()
             x.get_default_memory_pool().free_all_blocks()
             x.get_default_pinned_memory_pool().free_all_blocks()
-            x.fft.config.get_plan_cache().clear()
         except Exception:  # noqa: BLE001
             pass
 
@@ -268,6 +270,8 @@ def _bench(fn, x, reps: int, budget_s: float = 0.4) -> float:
     times = []
     t_end = time.perf_counter() + budget_s
     for _ in range(reps):
+        # every real block is a new upload: don't let the timing reuse the last one's copy
+        _shared.c = None
         t0 = time.perf_counter()
         fn(x)
         sync()

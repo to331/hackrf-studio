@@ -562,7 +562,7 @@ class _Front:
         ph = xp.angle(d)
         del d
         self.lf = lf = sfft.next_fast_len(ph.size, real=True)
-        self.spec = xp.fft.rfft(ph, lf).astype(xp.complex64) if gpu else sfft.rfft(ph, lf)
+        self.spec = xp.fft.rfft(ph, lf).astype(xp.complex64, copy=False) if gpu else sfft.rfft(ph, lf)
         del ph
         ms = sfft.next_fast_len(int(math.ceil(lf * min(0.5, _FD_TARGET / 2 / fs))) + 1, real=True)
         ms += ms & 1
@@ -589,7 +589,7 @@ class _Front:
         j = min(k, spec.size)
         y[:j] = spec[:j] * self._on(resp)[:j]
         if self.gpu:
-            return accel.to_host(xp.fft.irfft(y, m).astype(xp.float32))
+            return accel.to_host(xp.fft.irfft(y, m).astype(xp.float32, copy=False))
         return sfft.irfft(y, m)
 
     def chroma(self, cmap, mc: int) -> np.ndarray:
@@ -598,7 +598,7 @@ class _Front:
         y = xp.zeros(mc, xp.complex64)
         y[self._on(dst)] = self.spec[self._on(src)] * self._on(w)
         if self.gpu:
-            return accel.to_host(xp.fft.ifft(y).astype(xp.complex64))
+            return accel.to_host(xp.fft.ifft(y).astype(xp.complex64, copy=False))
         return sfft.ifft(y)
 
 
@@ -616,10 +616,20 @@ def _dev_cache(a: np.ndarray):
     return r[1]
 
 
+_front_decoders: dict = {}
+
+
 def video_front(x: np.ndarray, fs: float, off: float = 0.0, force: str | None = None):
     """Sync, luma and chroma of one chunk (for the GPU tuner and tests)."""
-    dec = VideoDecoder(fs, "NTSC", threaded=False)
-    dec.force = force
+    # one decoder per setting: its filter responses (and their GPU copies) are reused
+    # instead of being rebuilt and uploaded again for every chunk the tuner times
+    k = (float(fs), force)
+    dec = _front_decoders.get(k)
+    if dec is None:
+        if len(_front_decoders) > 8:
+            _front_decoders.clear()
+        dec = _front_decoders[k] = VideoDecoder(fs, "NTSC", threaded=False)
+        dec.force = force
     fr = _Front(x, fs, off, force == "gpu")
     sp = _spec("NTSC")
     s = fr.shaped(dec._response("sync", None, fr.lf, fr.ms), fr.ms)[:fr.n_ok]
