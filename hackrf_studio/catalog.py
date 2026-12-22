@@ -104,9 +104,9 @@ class Preset:
 
     def channels(self) -> list[float]:
         """Every frequency (Hz) the scanner visits for this entry."""
-        if not self.is_range:
+        if not self.is_range or not self.step or self.step <= 0:
             return [self.freq]
-        n = int(round((self.to - self.freq) / self.step))
+        n = max(0, int(round((self.to - self.freq) / self.step)))
         return [self.freq + i * self.step for i in range(n + 1)]
 
     def to_json(self) -> dict:

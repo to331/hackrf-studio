@@ -368,7 +368,7 @@ QHeaderView::section {{ background: {lav}; color: #000; border: 0; border-right:
     font-weight: bold; }}
 QTabBar::tab {{ background: {lav}; color: #000; border: 0; padding: 8px 14px; margin: 3px; border-radius: 14px;
     font-weight: bold; }}
-QTabBar::tab:nth-child(3n) {{ background: {sky}; }}
+QTabBar::tab:first, QTabBar::tab:last {{ background: {sky}; }}
 QTabBar::tab:selected {{ background: {o}; }}
 QTabBar::tab:hover {{ background: {peach}; }}
 QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: #331a00; }}
@@ -387,9 +387,9 @@ QStatusBar {{ background: #000; color: {sky}; }}
 """
 
 
-_QSS = {"starship": _starship, "vintage_chrome": _vintage_chrome, "vintage_aluminum": _vintage_aluminum, "vintage_walnut": _vintage_walnut,
-"dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
-        "analog": _analog}
+_QSS = {"dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
+        "analog": _analog, "vintage_chrome": _vintage_chrome, "vintage_aluminum": _vintage_aluminum,
+        "vintage_walnut": _vintage_walnut, "starship": _starship}
 
 
 # --------------------------------------------------------------------------

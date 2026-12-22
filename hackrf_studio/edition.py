@@ -67,7 +67,7 @@ def create_shortcuts(exe: str | None = None) -> str:
         f"$l.IconLocation='{exe},0';$l.Description='{APP_NAME} (receive only)';$l.Save()}}"
     )
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                       capture_output=True, text=True, timeout=30,
+                       capture_output=True, text=True, errors="replace", timeout=30,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0:
         return f"Couldn't make the shortcuts: {(r.stderr or r.stdout).strip()[:300]}"

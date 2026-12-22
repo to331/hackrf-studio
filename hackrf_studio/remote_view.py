@@ -6,12 +6,16 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from .webremote import DEFAULT_PORT, generate_pin, local_ipv4_addresses, qr_matrix
 
 WARNING = ("Use this only on your own home network. The page is plain HTTP: don't forward this port "
-           "on your router or expose it to the internet. If your phone can't connect, allow HackRF "
-           "Studio through Windows Firewall for Private networks (Windows asks the first time).")
+           "on your router or expose it to the internet. If your phone can't connect: check it's on the same "
+           "Wi-Fi (not mobile data or a guest network), set this PC's network to Private in Windows "
+           "settings, and allow HackRF Studio through Windows Firewall for Private networks (Windows asks the "
+           "first time).")
 
 
-def qr_pixmap(text: str, scale: int = 6, border: int = 4) -> QtGui.QPixmap:
-    m = qr_matrix(text)
+def qr_pixmap(text: str, scale: int = 6, border: int = 4, dpr: float = 1.0, matrix=None) -> QtGui.QPixmap:
+    """The QR code as a pixmap `scale` logical pixels per module, sharp on high-DPI screens
+    (drawn at the screen's device pixel ratio so Qt doesn't blur it when it scales)."""
+    m = matrix if matrix is not None else qr_matrix(text)
     n = len(m) + 2 * border
     img = QtGui.QImage(n, n, QtGui.QImage.Format_RGB32)
     img.fill(QtGui.QColor("white"))
@@ -20,8 +24,11 @@ def qr_pixmap(text: str, scale: int = 6, border: int = 4) -> QtGui.QPixmap:
         for c, v in enumerate(row):
             if v:
                 img.setPixel(c + border, r + border, black)
-    return QtGui.QPixmap.fromImage(img.scaled(n * scale, n * scale, QtCore.Qt.IgnoreAspectRatio,
-                                              QtCore.Qt.FastTransformation))
+    px = max(1, int(round(scale * max(1.0, dpr))))
+    pm = QtGui.QPixmap.fromImage(img.scaled(n * px, n * px, QtCore.Qt.IgnoreAspectRatio,
+                                            QtCore.Qt.FastTransformation))
+    pm.setDevicePixelRatio(px / scale)
+    return pm
 
 
 class RemoteView(QtWidgets.QWidget):
@@ -250,7 +257,9 @@ class RemoteView(QtWidgets.QWidget):
         if url:
             code = self.pair_code() if callable(self.pair_code) else None
             text = f"{url}#pair={code}" if code else url
-            self.qr.setPixmap(qr_pixmap(text, scale=max(2, 250 // (len(qr_matrix(text)) + 8))))
+            m = qr_matrix(text)
+            self.qr.setPixmap(qr_pixmap(text, scale=max(2, 250 // (len(m) + 8)), dpr=self.devicePixelRatioF(),
+                                        matrix=m))
             self.qr_lbl.setText("Scan with your phone's camera: it opens the remote and logs in. "
                                 "Each code works once, for 10 minutes." if code else "Scan to open the remote.")
             self._qr_timer.start()

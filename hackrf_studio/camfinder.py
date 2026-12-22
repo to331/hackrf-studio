@@ -54,6 +54,7 @@ WIFI_DWELL_S = 3.0
 VIDEO_FPS = 20.0                   # uplink data frames per second that look like a video stream
 VIDEO_MIN_BYTES = 300
 VIDEO_WINDOW_S = 5.0
+MAX_DEVICES = 3000                 # forget the longest-unheard devices past this (phones change addresses)
 
 # key -> (label, from Hz, to Hz); keys are dronefinder's band keys so its analysis applies
 VIDEO_BANDS = {
@@ -117,7 +118,9 @@ CAMERA_OUIS: dict[str, tuple[str, float]] = {}
 def add_ouis(vendor: str, ouis, weight: float = _CAM) -> None:
     """Add OUIs ("AA:BB:CC" strings) for a vendor."""
     for o in ouis:
-        o = o.strip().upper().replace("-", ":")
+        o = o.strip().upper().replace("-", ":").replace(".", "")
+        if len(o) == 6 and ":" not in o:                 # AABBCC
+            o = ":".join(o[i:i + 2] for i in range(0, 6, 2))
         if len(o) == 8:
             CAMERA_OUIS[o] = (vendor, float(weight))
 
@@ -129,9 +132,9 @@ for _v, (_w, _s) in _RAW_OUIS.items():
 def load_oui_file(path: str) -> int:
     """Extra OUIs from a CSV/text file: 'AA:BB:CC,Vendor[,weight]' per line.  Returns how many."""
     n = 0
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
         for line in f:
-            parts = [p.strip() for p in line.split(",")]
+            parts = [p.strip().strip('"') for p in line.replace(";", ",").replace("\t", ",").split(",")]
             if len(parts) < 2 or line.startswith("#"):
                 continue
             try:
@@ -229,6 +232,8 @@ class WifiDeviceTracker:
             self.frames += 1
             d = self.devices.get(ta)
             if d is None:
+                if len(self.devices) >= MAX_DEVICES:
+                    self._forget_oldest()
                 d = self.devices[ta] = {"mac": ta, "first": t, "last": t, "frames": 0, "data": 0, "uplink": 0,
                                         "beacons": 0, "bytes_up": 0, "rssi": None, "rssi_max": -200.0,
                                         "channel": channel, "bssid": None, "ssid": "", "is_ap": False,
@@ -261,6 +266,13 @@ class WifiDeviceTracker:
             while up and up[0][0] < t - self.window_s:
                 up.popleft()
             return d
+
+    def _forget_oldest(self) -> None:
+        """Drop the quarter of the devices heard longest ago, so hours in a busy place
+        (phones rotate their random addresses) don't grow the table without end."""
+        old = sorted(self.devices, key=lambda m: self.devices[m]["last"])[:max(1, len(self.devices) // 4)]
+        for m in old:
+            del self.devices[m]
 
     @staticmethod
     def _rates(d: dict, now: float, window: float) -> tuple[float, float]:

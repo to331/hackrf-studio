@@ -60,6 +60,7 @@ from scipy import signal
 
 from .acars import Channelizer as _AcarsChannelizer
 from .acars import plan_tuning as _acars_plan_tuning
+from .common import ChannelAfc
 
 BAUD = 4800.0
 DEV_UNIT = 600.0                       # Hz per symbol unit: +-1 -> +-600 Hz, +-3 -> +-1800 Hz
@@ -79,11 +80,6 @@ MAX_TSBKS = 3
 # --------------------------------------------------------------------------
 # Dibit / status-symbol layout
 # --------------------------------------------------------------------------
-def is_status(p) -> bool:
-    """True for dibit position p (from the first sync dibit) that carries a status symbol."""
-    return (p % 36) == 35
-
-
 def data_positions(n_data: int, start: int = 0) -> np.ndarray:
     """Frame dibit positions of the data dibits number start..start+n_data-1 (status skipped)."""
     # data dibit j sits at position j + j // 35
@@ -776,6 +772,7 @@ class P25Receiver:
                 raise ValueError(f"channel {c.get('freq')} is outside the tuned band")
         self.chz = _Channelizer(fs, [float(c.get("freq_offset", 0.0)) for c in channels])
         self.channels = [_Channel(self.chz.fs_out, c, i) for i, c in enumerate(channels)]
+        self.afc = ChannelAfc(self.chz, [c.get("freq", 0.0) for c in channels])
         self._lock = threading.Lock()
         self._cv = threading.Condition(self._lock)
         self._q: deque = deque()
@@ -865,6 +862,7 @@ class P25Receiver:
         if y.shape[1]:
             for i, ch in enumerate(self.channels):
                 ch.feed(y[i], now)
+            self.afc.feed(y, [i for i, ch in enumerate(self.channels) if ch.messages])
         self._sig_s += x.size / self.fs
         self._collect()
 
@@ -922,7 +920,7 @@ class P25Receiver:
                 "signal_s": round(self._sig_s, 2),
                 "backlog_s": round(backlog, 3),
                 "dropped_blocks": self.dropped,
-                "fs": self.fs, "channel_rate": self.chz.fs_out}
+                "fs": self.fs, "channel_rate": self.chz.fs_out, "afc_hz": round(self.chz.shift_hz)}
 
     def close(self) -> None:
         """Stops the worker; process() and gap() do nothing afterwards."""

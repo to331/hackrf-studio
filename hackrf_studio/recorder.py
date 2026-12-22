@@ -13,28 +13,64 @@ from . import __version__
 
 
 class _BackgroundWriter:
+    """Blocks pushed from the radio thread are written by a thread of their own.
+
+    A write error (disk full, USB drive pulled out) sets `error`; later blocks are
+    ignored and the file is still closed properly by close()."""
+
+    MAX_QUEUED_BYTES = 512 << 20     # a slow disk drops blocks instead of filling the memory
+
     def __init__(self):
         self.q: queue.Queue = queue.Queue(maxsize=512)
         self.dropped = 0
-        self._t = threading.Thread(target=self._run, daemon=True)
+        self.error: str | None = None
+        self._queued_bytes = 0
+        self._bytes_lock = threading.Lock()
+        self._t = threading.Thread(target=self._run, name="recorder", daemon=True)
         self._t.start()
 
     def push(self, block) -> None:
+        if self.error is not None:
+            return
+        nbytes = getattr(block, "nbytes", 0)
+        with self._bytes_lock:
+            if self._queued_bytes + nbytes > self.MAX_QUEUED_BYTES:
+                self.dropped += 1
+                return
+            self._queued_bytes += nbytes
         try:
             self.q.put_nowait(block)
         except queue.Full:
+            with self._bytes_lock:
+                self._queued_bytes -= nbytes
             self.dropped += 1  # disk too slow; better to drop than stall the radio
 
     def _run(self):
-        while True:
-            item = self.q.get()
-            if item is None:
-                break
-            self._write(item)
-        self._finish()
+        try:
+            while True:
+                item = self.q.get()
+                if item is None:
+                    break
+                with self._bytes_lock:
+                    self._queued_bytes -= getattr(item, "nbytes", 0)
+                if self.error is None:
+                    try:
+                        self._write(item)
+                    except Exception as e:  # noqa: BLE001
+                        self.error = f"{type(e).__name__}: {e}"
+        finally:
+            try:
+                self._finish()
+            except Exception as e:  # noqa: BLE001
+                if self.error is None:
+                    self.error = f"{type(e).__name__}: {e}"
 
     def close(self):
-        self.q.put(None)
+        # the writer thread keeps draining the queue (even after an error), so this can't block for long
+        try:
+            self.q.put(None, timeout=10)
+        except queue.Full:
+            pass
         self._t.join(timeout=10)
 
     def _write(self, item): ...
@@ -80,9 +116,11 @@ class IQRecorder(_BackgroundWriter):
         self.samples += iq.size
 
     def _finish(self):
-        self.f.close()
-        with open(self.base + ".sigmf-meta", "w", encoding="utf-8") as m:
-            json.dump(self.meta, m, indent=2)
+        try:
+            self.f.close()
+        finally:   # the metadata makes the recording playable even if the last write failed
+            with open(self.base + ".sigmf-meta", "w", encoding="utf-8") as m:
+                json.dump(self.meta, m, indent=2)
 
     @property
     def seconds(self) -> float:

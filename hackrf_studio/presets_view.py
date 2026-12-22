@@ -40,8 +40,7 @@ def shipped_database() -> str | None:
 def user_database_path(create: bool = False) -> str | None:
     """Your own copy in Documents\\HackRF Studio (app updates replace the app folder, not this).
     With create=True it is copied from the shipped database when missing."""
-    docs = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DocumentsLocation) or os.path.expanduser("~")
-    path = os.path.join(docs, "HackRF Studio", DATABASE_NAME)
+    path = os.path.join(_documents(), "HackRF Studio", DATABASE_NAME)
     if os.path.isfile(path):
         return path
     if not create:
@@ -55,8 +54,15 @@ def user_database_path(create: bool = False) -> str | None:
     return path
 
 
+def _documents() -> str:
+    return QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DocumentsLocation) or os.path.expanduser("~")
+
+
 def user_file() -> str:
     d = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.AppDataLocation)
+    from . import edition
+    if edition.IS_GPU and os.path.basename(d) == edition.APP_NAME:
+        d = os.path.join(os.path.dirname(d), "HackRF Studio")     # the list is shared by both editions
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, "my_frequencies.json")
 
@@ -70,8 +76,12 @@ def load_user() -> list[Preset]:
 
 
 def save_user(items: list[Preset]) -> None:
-    with open(user_file(), "w", encoding="utf-8") as f:
+    """Written to a temporary file first, so a crash or full disk can't leave half a list."""
+    path = user_file()
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump([p.to_json() for p in items], f, indent=1)
+    os.replace(tmp, path)
 
 
 def mhz_text(hz: float) -> str:
@@ -91,11 +101,18 @@ def read_table(path: str) -> list[Preset]:
     if path.lower().endswith((".xlsx", ".xlsm")):
         import openpyxl
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        ws = wb[wb.sheetnames[0]] if "Frequencies" not in wb.sheetnames else wb["Frequencies"]
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        try:                       # read-only workbooks keep the file open (and locked on Windows) until closed
+            ws = wb[wb.sheetnames[0]] if "Frequencies" not in wb.sheetnames else wb["Frequencies"]
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        finally:
+            wb.close()
     else:
-        with open(path, newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.reader(f))
+        try:
+            with open(path, newline="", encoding="utf-8-sig") as f:
+                rows = list(csv.reader(f))
+        except UnicodeDecodeError:          # Excel on Windows saves "CSV" in the ANSI code page
+            with open(path, newline="", encoding="cp1252", errors="replace") as f:
+                rows = list(csv.reader(f))
     head = None
     for i, r in enumerate(rows[:20]):
         low = [str(c or "").lower() for c in r]
@@ -322,22 +339,28 @@ class PresetsView(QtWidgets.QWidget):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
 
     # ------------------------------------------------------------------ user list
+    def _save(self):
+        try:
+            save_user(self.user)
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, "My frequencies", f"Couldn't save My frequencies:\n{e}")
+
     def add_user(self, p: Preset):
         p.user = True
         self.user.append(p)
-        save_user(self.user)
+        self._save()
         self._populate()
 
     def _rename(self, p: Preset):
         name, ok = QtWidgets.QInputDialog.getText(self, "Rename", "Name:", text=p.name)
         if ok and name.strip():
             p.name = name.strip()
-            save_user(self.user)
+            self._save()
             self._populate()
 
     def _remove(self, p: Preset):
         self.user = [u for u in self.user if u is not p]
-        save_user(self.user)
+        self._save()
         self._populate()
 
     def import_dialog(self):
@@ -380,15 +403,16 @@ class PresetsView(QtWidgets.QWidget):
         self._export()
 
     def _export(self):
-        path, filt = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Export My frequencies", "my_frequencies.xlsx", "Excel (*.xlsx);;CSV (*.csv)")
+        path, _filt = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export My frequencies", os.path.join(_documents(), "my_frequencies.xlsx"),
+            "Excel (*.xlsx);;CSV (*.csv)")
         if not path:
             return
         header = ["Frequency (MHz)", "Mode", "Name", "Notes", "Bandwidth (kHz)"]
         rows = [[round(p.freq / 1e6, 6), p.mode, p.name, p.note, (p.bw or 0) / 1e3 or ""] for p in self.user]
         try:
             if path.lower().endswith(".csv"):
-                with open(path, "w", newline="", encoding="utf-8") as f:
+                with open(path, "w", newline="", encoding="utf-8-sig") as f:     # BOM: Excel reads it as UTF-8
                     w = csv.writer(f)
                     w.writerow(header)
                     w.writerows(rows)
@@ -411,4 +435,6 @@ class PresetsView(QtWidgets.QWidget):
                 ws.freeze_panes = "A2"
                 wb.save(path)
         except Exception as e:
-            QtWidgets.QMessageBox.warning(self, "Export", f"Couldn't save:\n{e}")
+            QtWidgets.QMessageBox.warning(self, "Export", f"Couldn't save (is the file open in Excel?):\n{e}")
+            return
+        QtWidgets.QMessageBox.information(self, "Export", f"Saved {len(rows)} frequencies to\n{path}")

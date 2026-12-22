@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 
 UDP_PORT = 1234
@@ -45,11 +44,11 @@ CHANNELS = list(range(2, 37))
 
 def flowgraph_path() -> str | None:
     from . import grc
-    for base in (grc.user_folder(), grc.BUNDLED):
-        p = os.path.join(base, FLOWGRAPH)
-        if os.path.exists(p):
-            return p
-    return None
+    bundled = os.path.join(grc.BUNDLED, FLOWGRAPH)
+    if os.path.exists(bundled):
+        return grc.working_copy(bundled)          # replaces an outdated unedited copy
+    mine = os.path.join(grc.user_folder(), FLOWGRAPH)
+    return mine if os.path.exists(mine) else None
 
 
 def tools(companion: str) -> tuple[str | None, str | None]:
@@ -66,7 +65,10 @@ def tools(companion: str) -> tuple[str | None, str | None]:
             p = os.path.join(r, cand)
             if grcc is None and os.path.isfile(p):
                 grcc = p
-    return py or shutil.which("python3"), grcc or shutil.which("grcc")
+    if py is None and sys.platform != "win32":
+        # (not on Windows: "python3" there may be the Microsoft Store stub or this app's own Python)
+        py = shutil.which("python3")
+    return py, grcc or shutil.which("grcc")
 
 
 def receiver_command(companion: str, freq: float, gains=(0, 32, 24)) -> tuple[list[list[str]], str]:
@@ -87,8 +89,3 @@ def receiver_command(companion: str, freq: float, gains=(0, 32, 24)) -> tuple[li
              [py, "-u", os.path.join(work, name + ".py"), "--freq", f"{freq:.0f}",
               "--rf-gain", str(rf), "--if-gain", str(if_), "--bb-gain", str(bb)]], work)
 
-
-def run_hidden(cmd: list[str], **kw) -> subprocess.Popen:
-    if sys.platform == "win32":
-        kw.setdefault("creationflags", 0x08000000)            # CREATE_NO_WINDOW
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)

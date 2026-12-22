@@ -143,18 +143,18 @@ blocks:
     label2: ''
     label3: ''
     label4: ''
-    labels: '[''2.4 MHz (5 MB/s)'', ''4.8 MHz (10 MB/s)'', ''8 MHz (16 MB/s)'', ''10
-      MHz (20 MB/s)'']'
+    labels: '[''2 MHz (4 MB/s)'', ''4 MHz (8 MB/s)'', ''8 MHz (16 MB/s)'', ''10 MHz
+      (20 MB/s)'']'
     num_opts: '0'
     option0: '0'
     option1: '1'
     option2: '2'
     option3: '3'
     option4: '4'
-    options: '[2400000, 4800000, 8000000, 10000000]'
+    options: '[2000000, 4000000, 8000000, 10000000]'
     orient: Qt.QVBoxLayout
     type: int
-    value: '2400000'
+    value: '2000000'
     widget: combo_box
   states:
     bus_sink: false
@@ -174,7 +174,7 @@ blocks:
     dev_args: ''
     gain: if_gain
     maxoutbuf: '0'
-    minoutbuf: '0'
+    minoutbuf: '1048576'
     samp_rate: samp_rate
     type: fc32
     vga: bb_gain
@@ -204,8 +204,8 @@ blocks:
       \ os\nimport time\n\nimport numpy as np\nfrom gnuradio import gr\n\n\nclass\
       \ blk(gr.sync_block):\n    \"\"\"Writes the input to a new file each time \"\
       record\" is switched on.\n\n    Files: <folder>/iq_<date>_<time>_<kHz>kHz.sigmf-data\
-      \ and .sigmf-meta\n    One second at 2.4 Msps is 4.8 MB. HackRF Studio can open\
-      \ these files too.\n    \"\"\"\n\n    def __init__(self, folder=\"\", samp_rate=2.4e6,\
+      \ and .sigmf-meta\n    One second at 2 Msps is 4 MB. HackRF Studio can open\
+      \ these files too.\n    \"\"\"\n\n    def __init__(self, folder=\"\", samp_rate=2e6,\
       \ center_freq=100e6, record=False):\n        gr.sync_block.__init__(self, name=\"\
       SigMF Recorder\", in_sig=[np.complex64], out_sig=None)\n        self.folder\
       \ = folder or os.path.join(os.path.expanduser(\"~\"), \"HackRF Recordings\"\
@@ -252,11 +252,11 @@ blocks:
     samp_rate: samp_rate
   states:
     _io_cache: '(''SigMF Recorder'', ''blk'', [(''folder'', "''''"), (''samp_rate'',
-      ''2400000.0''), (''center_freq'', ''100000000.0''), (''record'', ''False'')],
+      ''2000000.0''), (''center_freq'', ''100000000.0''), (''record'', ''False'')],
       [(''0'', ''complex'', 1)], [], ''Writes the input to a new file each time "record"
       is switched on.\n\nFiles: <folder>/iq_<date>_<time>_<kHz>kHz.sigmf-data and
-      .sigmf-meta\nOne second at 2.4 Msps is 4.8 MB. HackRF Studio can open these
-      files too.\n'', [''center_freq'', ''folder'', ''record'', ''samp_rate''])'
+      .sigmf-meta\nOne second at 2 Msps is 4 MB. HackRF Studio can open these files
+      too.\n'', [''center_freq'', ''folder'', ''record'', ''samp_rate''])'
     bus_sink: false
     bus_source: false
     bus_structure: null

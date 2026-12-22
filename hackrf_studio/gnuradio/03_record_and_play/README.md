@@ -15,7 +15,7 @@ Records everything in a slice of spectrum, so you can tune around in it later.
 3. Tick RECORD to start, untick it to stop.
 4. The console at the bottom of GRC shows the file name and size.
 
-Tip: At 2.4 MHz wide, one minute is about 290 MB. Changing the frequency while recording starts a new file.
+Tip: At 2 MHz wide, one minute is about 240 MB. Changing the frequency while recording starts a new file.
 
 ## Recording player (look)
 

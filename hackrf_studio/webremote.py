@@ -992,6 +992,7 @@ class RemoteServer:
         self._last_spec = 0.0
         self._resampler = _AudioResampler()
         self._static_cache: dict[str, bytes] = {}
+        self._pair_code: tuple[str, float] | None = None
         self._httpd: _HttpServer | None = None
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
@@ -1249,7 +1250,8 @@ class RemoteServer:
             return self._pair_code[0]
 
     def _pair(self, ip: str, code: str) -> tuple[bool, float, str | None]:
-        cur = getattr(self, "_pair_code", None)
+        with self._lock:
+            cur = self._pair_code
         now = time.monotonic()
         if cur and now < cur[1] and hmac.compare_digest(code.encode("utf-8"), cur[0].encode("utf-8")):
             with self._lock:

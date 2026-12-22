@@ -56,6 +56,14 @@ class _Seg:
         self.t = np.zeros(SEG_ROWS, np.float64)
         self.n = 0
 
+    def shrink(self) -> None:
+        """Give back the unused rows of a block that won't grow any more. While a scan retunes
+        every few rows, most blocks end nearly empty: kept at full size, ten minutes of them
+        would take gigabytes."""
+        if self.n < self.rows.shape[0]:
+            self.rows = self.rows[:self.n].copy()
+            self.t = self.t[:self.n].copy()
+
 
 class _IqChunk:
     __slots__ = ("t0", "center", "fs", "data")
@@ -104,6 +112,8 @@ class ScrubBuffer:
                 seg = self._segs[-1] if self._segs else None
                 if seg is None or seg.n >= SEG_ROWS or seg.width != row.size or seg.center != center \
                         or seg.fs != fs:
+                    if seg is not None:
+                        seg.shrink()
                     seg = _Seg(center, fs, row.size)
                     self._segs.append(seg)
                 seg.rows[seg.n] = row

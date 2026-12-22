@@ -65,7 +65,6 @@ def _player_classes():
 
 class TvView(QtWidgets.QWidget):
     releaseRadio = QtCore.Signal()
-    companionNeeded = QtCore.Signal()
 
     def __init__(self, settings: QtCore.QSettings | None = None, companion=None, parent=None):
         super().__init__(parent)
@@ -83,7 +82,10 @@ class TvView(QtWidgets.QWidget):
         for c in tv.CHANNELS:
             band = "VHF" if c <= 13 else "UHF"
             self.chan.addItem(f"{c}  ({band}, {tv.channel_low_edge(c) / 1e6:.0f}–{tv.channel_low_edge(c) / 1e6 + 6:.0f} MHz)", c)
-        last = int(settings.value("tv_channel", 14)) if settings is not None else 14
+        try:
+            last = int(settings.value("tv_channel", 14)) if settings is not None else 14
+        except (TypeError, ValueError):
+            last = 14
         self.chan.setCurrentIndex(max(0, self.chan.findData(last)))
         bar.addWidget(self.chan)
         self.btn_watch = QtWidgets.QPushButton("▶ Watch")
@@ -162,10 +164,14 @@ class TvView(QtWidgets.QWidget):
         if self.video.img is None:
             return
         import datetime as _dt
+        pics = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.PicturesLocation) or os.path.expanduser("~")
         p, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save the picture", f"tv_{_dt.datetime.now():%Y%m%d_%H%M%S}.png", "PNG (*.png)")
+            self, "Save the picture", os.path.join(pics, f"tv_{_dt.datetime.now():%Y%m%d_%H%M%S}.png"), "PNG (*.png)")
         if p:
-            self.video.img.save(p)
+            if self.video.img.save(p):
+                self.status.setText(f"Saved the picture to {p}")
+            else:
+                QtWidgets.QMessageBox.warning(self, "Snapshot", f"Couldn't save the picture to\n{p}")
 
     def _play_url(self):
         u, ok = QtWidgets.QInputDialog.getText(self, "Play a stream", "Stream address:", text=tv.STREAM_URL)
@@ -205,7 +211,7 @@ class TvView(QtWidgets.QWidget):
         self.stop()
         self.releaseRadio.emit()
         self.log.clear()
-        self._run_chain(cmds, work)
+        self._run_chain(cmds, work, comp)
         self.btn_watch.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.status.setText(f"Starting the GNU Radio ATSC receiver on RF channel {rf} "
@@ -214,18 +220,16 @@ class TvView(QtWidgets.QWidget):
         self.player.play()
         self.retry.start()
 
-    def _run_chain(self, cmds: list[list[str]], work: str):
+    def _run_chain(self, cmds: list[list[str]], work: str, comp: str):
         if not cmds:
             return
+        from . import grc
         p = QtCore.QProcess(self)
         p.setWorkingDirectory(work)
-        comp = self.companion()
-        if comp:
-            from . import grc
-            env = QtCore.QProcessEnvironment()
-            for k, v in grc.clean_env(comp).items():
-                env.insert(k, v)
-            p.setProcessEnvironment(env)
+        env = QtCore.QProcessEnvironment()
+        for k, v in grc.clean_env(comp).items():
+            env.insert(k, v)
+        p.setProcessEnvironment(env)
         p.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         p.readyReadStandardOutput.connect(
             lambda p=p: self.log.appendPlainText(bytes(p.readAllStandardOutput()).decode("utf-8", "replace").rstrip()))
@@ -235,18 +239,39 @@ class TvView(QtWidgets.QWidget):
             if p in self.procs:
                 self.procs.remove(p)
             if rest and code == 0:
-                self._run_chain(rest, work)
-            elif rest or code != 0:
-                self.status.setText(f"The GNU Radio receiver stopped (code {code}): see the messages below.")
-                self._stopped_ui()
+                self._run_chain(rest, work, comp)
+                return
+            self.retry.stop()
+            self.player.stop()
+            if code != 0:
+                self.status.setText(f"The GNU Radio receiver stopped (exit code {code}): see the messages below.")
+            else:
+                self.status.setText("The GNU Radio receiver finished.")
+            self._stopped_ui()
+
+        def failed(err, p=p):
+            if err != QtCore.QProcess.FailedToStart:
+                return                                  # crashes and exits arrive through finished
+            if p in self.procs:
+                self.procs.remove(p)
+            self.retry.stop()
+            self.player.stop()
+            self.log.appendPlainText(f"Couldn't start {cmds[0][0]}: {p.errorString()}")
+            self.status.setText("The GNU Radio receiver couldn't start: see the messages below.")
+            self._stopped_ui()
         p.finished.connect(done)
+        p.errorOccurred.connect(failed)
         self.procs.append(p)
         p.start(cmds[0][0], cmds[0][1:])
 
     def stop(self):
         self.retry.stop()
         for p in list(self.procs):
-            p.finished.disconnect()
+            for sig in (p.finished, p.errorOccurred):
+                try:
+                    sig.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
             p.kill()
             p.waitForFinished(2000)
         self.procs.clear()

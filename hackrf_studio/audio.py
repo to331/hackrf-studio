@@ -80,7 +80,10 @@ class AudioOutput:
             self._count = 0
 
     def close(self):
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:  # noqa: BLE001 - e.g. the headset was unplugged; nothing left to release
+                pass

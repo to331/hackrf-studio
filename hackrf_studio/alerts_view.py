@@ -133,8 +133,13 @@ class WatchlistEditor(QtWidgets.QWidget):
             self.changed.emit()
 
     def import_file(self, path: str) -> int:
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-            return self.add_entries(parse_watchlist(f.read()))
+        with open(path, "rb") as f:
+            raw = f.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:              # saved by Excel / Notepad in the Windows code page
+            text = raw.decode("cp1252", errors="replace")
+        return self.add_entries(parse_watchlist(text))
 
     def _import_dialog(self) -> None:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Import list", "",

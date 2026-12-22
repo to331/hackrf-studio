@@ -135,7 +135,7 @@ blocks:
   id: variable
   parameters:
     comment: Radio speed, samples/s
-    value: '2400000'
+    value: '6000000'
   states:
     bus_sink: false
     bus_source: false
@@ -171,7 +171,7 @@ blocks:
     comment: Turns FM into sound
     maxoutbuf: '0'
     minoutbuf: '0'
-    quad_rate: samp_rate/10
+    quad_rate: samp_rate/25
   states:
     bus_sink: false
     bus_source: false
@@ -190,7 +190,7 @@ blocks:
     dev_args: ''
     gain: if_gain
     maxoutbuf: '0'
-    minoutbuf: '0'
+    minoutbuf: '1048576'
     samp_rate: samp_rate
     type: fc32
     vga: bb_gain
@@ -315,7 +315,7 @@ blocks:
     alias: ''
     center_freq: lo_offset
     comment: Tune, filter and slow down
-    decim: '10'
+    decim: '25'
     maxoutbuf: '0'
     minoutbuf: '0'
     samp_rate: samp_rate

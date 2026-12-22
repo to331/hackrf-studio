@@ -220,7 +220,8 @@ def _nearest(op: str, k: str):
     # same op and rate bucket, any extra: use the one measured for the closest size
     parts = k.split("|")
     best = None
-    for kk, d in _decisions.items():
+    # a snapshot: the tuner thread adds decisions while the radio thread asks
+    for kk, d in list(_decisions.items()):
         p = kk.split("|")
         if p[0] == op and p[1] == parts[1]:
             try:
@@ -467,7 +468,7 @@ def summary() -> str:
     i = info()
     if not i.ok:
         return f"Processor only: {i.reason}" if i.reason else "Processor only"
-    n_gpu = sum(1 for d in _decisions.values() if d.get("gpu"))
+    n_gpu = sum(1 for d in list(_decisions.values()) if d.get("gpu"))
     state = "on" if enabled() else "off"
     tuned = (f", {n_gpu} of {len(_decisions)} jobs faster on it" if _decisions else
              (", measuring..." if not tuning_done() else ""))

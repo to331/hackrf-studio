@@ -81,11 +81,10 @@ class SpectrumView(QtWidgets.QWidget):
             self.nbins = nbins
         if self.nbins:
             self._x = (center + (np.arange(self.nbins) - self.nbins / 2) * rate / self.nbins) / 1e6
-        if changed or self.wf is None or moved:
+        if changed or moved or self.wf is None:
             self.avg = None
             self.peak = None
-            if changed or moved or self.wf is None:
-                self.wf = np.full((self.history, max(self.nbins, 1)), self.wf_levels[0], np.float32)
+            self.wf = np.full((self.history, max(self.nbins, 1)), self.wf_levels[0], np.float32)
             self._place_image()
             lo, hi = (center - rate / 2) / 1e6, (center + rate / 2) / 1e6
             self.spec.setXRange(lo, hi, padding=0)
@@ -128,13 +127,15 @@ class SpectrumView(QtWidgets.QWidget):
             return
         if spectra[-1].size != self.nbins:
             self.set_band(self.center, self.rate, spectra[-1].size)
+        spectra = [p for p in spectra if p.size == self.nbins]     # skip rows from before an FFT size change
         for p in spectra:
             if self.avg is None:
                 self.avg = p.copy()
             else:
                 self.avg += self.avg_alpha * (p - self.avg)
-            self.wf[:-1] = self.wf[1:]
-            self.wf[-1] = p
+        k = min(len(spectra), self.history)                          # scroll once per batch, not per row
+        self.wf[:-k] = self.wf[k:]
+        self.wf[-k:] = spectra[-k:]
         self.curve.setData(self._x, self.avg)
         if self.peak_hold:
             self.peak = self.avg.copy() if self.peak is None else np.maximum(self.peak, self.avg)

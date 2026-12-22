@@ -90,8 +90,8 @@ def open_recording(path: str, fs: float | None = None, center: float | None = No
     argument or the extension (.cs8 = ci8...)."""
     base, ext = os.path.splitext(path)
     meta_path = base + ".sigmf-meta"
-    if ext in (".sigmf-meta", ".sigmf-data") and os.path.exists(meta_path):
-        with open(meta_path, "r", encoding="utf-8") as f:
+    if ext.lower() in (".sigmf-meta", ".sigmf-data") and os.path.exists(meta_path):
+        with open(meta_path, "r", encoding="utf-8-sig") as f:
             m = json.load(f)
         g = m.get("global", {})
         cap = (m.get("captures") or [{}])[0]
@@ -129,19 +129,26 @@ def open_recording(path: str, fs: float | None = None, center: float | None = No
 def iter_blocks(rec: Recording, block_s: float = BLOCK_S, start_s: float = 0.0, stop_s: float | None = None):
     """Yield (seconds into the recording at the block's start, complex64 block)."""
     np_t, scale = RAW_DTYPES[rec.dtype]
+    if os.path.getsize(rec.data_path) < 2 * np.dtype(np_t).itemsize:
+        return                                       # empty file: numpy can't map it
     raw = np.memmap(rec.data_path, dtype=np_t, mode="r")
-    total = raw.size // 2
-    n = max(1024, int(rec.fs * block_s))
-    pos = int(max(0.0, start_s) * rec.fs)
-    end = total if stop_s is None else min(total, int(stop_s * rec.fs))
-    while pos < end:
-        k = min(n, end - pos)
-        a = np.asarray(raw[2 * pos:2 * (pos + k)], np.float32)
-        if scale != 1.0:
-            a /= scale
-        yield pos / rec.fs, a.view(np.complex64)
-        pos += k
-    del raw
+    try:
+        total = raw.size // 2
+        n = max(1024, int(rec.fs * block_s))
+        pos = int(max(0.0, start_s) * rec.fs)
+        end = total if stop_s is None else min(total, int(stop_s * rec.fs))
+        while pos < end:
+            k = min(n, end - pos)
+            # always a copy: a view would keep the file mapped (and locked on Windows) after we stop
+            a = np.array(raw[2 * pos:2 * (pos + k)], np.float32)
+            if scale != 1.0:
+                a /= scale
+            yield pos / rec.fs, a.view(np.complex64)
+            pos += k
+    finally:
+        # also when the reader stops early (Stop pressed): Windows won't let the
+        # Recordings tab rename or delete a file that is still mapped
+        del raw
 
 
 # ======================================================================================
@@ -771,7 +778,7 @@ if QtWidgets is not None:
             try:
                 fs = self.rate.value() * 1e6 or None
                 c = self.center.value() * 1e6 if self.center.value() > 0 else None
-                is_sigmf = path.endswith((".sigmf-meta", ".sigmf-data"))
+                is_sigmf = path.lower().endswith((".sigmf-meta", ".sigmf-data"))
                 self.rec = open_recording(path, None if is_sigmf else fs, None if is_sigmf else c)
             except Exception as e:
                 self.info.setText(f"<span style='color:#c33'>Can't open it: {e}</span>")

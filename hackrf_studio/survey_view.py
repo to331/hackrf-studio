@@ -6,7 +6,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
 from .catalog import find_nearest
-from .survey import SimSweep, SweepAccumulator, find_hackrf_sweep, sweep_args
+from .survey import SimSweep, SweepAccumulator, find_hackrf_sweep, stop_process, sweep_args
 
 BIN_CHOICES = [("100 kHz", 100_000), ("250 kHz", 250_000), ("500 kHz", 500_000), ("1 MHz", 1_000_000)]
 QUICK = [("Everything (1 MHz to 6 GHz)", 1, 6000), ("FM broadcast (88-108)", 88, 108),
@@ -29,9 +29,13 @@ class SurveyView(QtWidgets.QWidget):
         self.acc: SweepAccumulator | None = None
         self.simulate = False
         self._buf = b""
+        self._err = b""                         # the end of hackrf_sweep's messages, for errors
         self._dirty = False
         self._wf = None
+        self._wf_due = False                    # a sweep finished since the last waterfall row
+        self._table_at = 0.0
         self._started = 0.0
+        self._retried = False
 
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(4, 4, 4, 4)
@@ -163,7 +167,8 @@ class SurveyView(QtWidgets.QWidget):
         else:
             self.stop()
 
-    def start(self):
+    def start(self, retry: bool = False):
+        self._retried = retry
         lo, hi = self.f_lo.value(), self.f_hi.value()
         if hi <= lo:
             hi = lo + 1
@@ -172,10 +177,11 @@ class SurveyView(QtWidgets.QWidget):
                      ("survey_vga", self.vga.value())):
             self.settings.setValue(k, w)
         bin_hz = self.bin.currentData()
-        # hackrf_sweep works in whole 20 MHz-ish steps; keep the bins it can make
         self.acc = SweepAccumulator(lo * 1e6, hi * 1e6, bin_hz)
         self._wf = np.full((WF_ROWS, min(WF_COLS, self.acc.n)), np.nan, np.float32)
-        self._buf = b""
+        self._buf = self._err = b""
+        self._wf_due = False
+        self._table_at = 0.0
         self.table.setRowCount(0)
         self._started = QtCore.QDateTime.currentMSecsSinceEpoch() / 1000.0
         self.deviceNeeded.emit()        # the app frees the HackRF (and says whether it's simulated)
@@ -191,11 +197,13 @@ class SurveyView(QtWidgets.QWidget):
                 return
             self.proc = QtCore.QProcess(self)
             self.proc.readyReadStandardOutput.connect(self._read)
+            self.proc.readyReadStandardError.connect(self._read_err)
             self.proc.finished.connect(self._finished)
             args = sweep_args(lo, hi, bin_hz, self.lna.value(), self.vga.value(), self.amp.isChecked(), False)
             self.proc.start(exe, args)
             if not self.proc.waitForStarted(3000):
                 QtWidgets.QMessageBox.warning(self, "Band survey", f"Couldn't start hackrf_sweep:\n{self.proc.errorString()}")
+                self.proc.deleteLater()
                 self.proc = None
                 self._set_btn(False)
                 return
@@ -210,10 +218,7 @@ class SurveyView(QtWidgets.QWidget):
         if self.proc is not None:
             p, self.proc = self.proc, None
             p.finished.disconnect(self._finished)
-            p.terminate()
-            if not p.waitForFinished(2000):
-                p.kill()
-                p.waitForFinished(1000)
+            stop_process(p)
         self.sim = None
         self._set_btn(False)
         if self.acc is not None and self.acc.sweeps:
@@ -226,9 +231,18 @@ class SurveyView(QtWidgets.QWidget):
         self.run_btn.blockSignals(False)
 
     def _finished(self, code, _status):
-        err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip() if self.proc else ""
+        if self.proc is not None:
+            self._read_err()
+            self.proc.deleteLater()
+        err = self._err.decode(errors="replace").strip()
         self.proc = None
         self.timer.stop()
+        if code != 0 and not self._retried and QtCore.QDateTime.currentMSecsSinceEpoch() / 1000.0 - self._started < 3.0:
+            # Windows can take a moment to hand the HackRF over after the radio closed it:
+            # hackrf_sweep then fails at once ("busy" / not found). Try once more.
+            QtCore.QTimer.singleShot(1500, self, lambda: self.run_btn.isChecked() and not self.is_running()
+                                     and self.start(retry=True))
+            return
         self._set_btn(False)
         if code != 0:
             last = err.splitlines()[-3:] if err else []
@@ -237,6 +251,11 @@ class SurveyView(QtWidgets.QWidget):
                 msg += "\n\nIs the HackRF plugged in and not used by another program?"
             QtWidgets.QMessageBox.warning(self, "Band survey stopped", f"hackrf_sweep stopped:\n{msg}")
 
+    def _read_err(self):
+        # hackrf_sweep reports progress on stderr every second: keep only the end of it
+        if self.proc is not None:
+            self._err = (self._err + bytes(self.proc.readAllStandardError()))[-2000:]
+
     def _read(self):
         if self.proc is None or self.acc is None:
             return
@@ -244,7 +263,7 @@ class SurveyView(QtWidgets.QWidget):
         *lines, self._buf = self._buf.split(b"\n")
         for ln in lines:
             if self.acc.feed_line(ln.decode(errors="replace")):
-                self._push_wf()
+                self._wf_due = True
         self._dirty = True
 
     def _tick(self):
@@ -252,8 +271,13 @@ class SurveyView(QtWidgets.QWidget):
             n = max(5, int(self.acc.n * self.acc.bin / 5e6 / 10))      # about a sweep a second
             for ln in self.sim.lines(n):
                 if self.acc.feed_line(ln):
-                    self._push_wf()
+                    self._wf_due = True
             self._dirty = True
+        # a narrow range sweeps hundreds of times a second on a real HackRF: one waterfall
+        # row per tick is all the screen can show anyway
+        if self._wf_due:
+            self._wf_due = False
+            self._push_wf()
         if self._dirty:
             self._dirty = False
             self._redraw()
@@ -285,7 +309,9 @@ class SurveyView(QtWidgets.QWidget):
         el = QtCore.QDateTime.currentMSecsSinceEpoch() / 1000.0 - self._started
         per = f", {el / a.sweeps:.1f} s per sweep" if a.sweeps else ""
         self.stat.setText(f"{a.sweeps} sweeps{per}" + ("  (simulated)" if self.sim is not None else ""))
-        if a.sweeps and (a.sweeps <= 2 or a.sweeps % 2 == 0):
+        now = QtCore.QDateTime.currentMSecsSinceEpoch() / 1000.0
+        if a.sweeps and (a.sweeps <= 2 or now - self._table_at >= 2.0):
+            self._table_at = now
             self._fill_table()
 
     def _fill_table(self):

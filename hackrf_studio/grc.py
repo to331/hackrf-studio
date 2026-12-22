@@ -77,18 +77,73 @@ def is_edited(path: str) -> bool:
         return False
 
 
+def _sha(path: str) -> str:
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _manifest_path() -> str:
+    return os.path.join(user_folder(), ".originals.json")
+
+
+def _manifest() -> dict:
+    import json
+    try:
+        with open(_manifest_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_manifest(m: dict) -> None:
+    import json
+    try:
+        os.makedirs(user_folder(), exist_ok=True)
+        with open(_manifest_path(), "w", encoding="utf-8") as f:
+            json.dump(m, f, indent=1)
+    except OSError:
+        pass
+
+
 def working_copy(flowgraph: str) -> str:
     """The user's editable copy (Documents\\HackRF Studio\\GNU Radio\\...) of a library flowgraph;
-    made on first use so the originals stay untouched.  Other paths are returned as they are."""
+    made on first use so the originals stay untouched.  Other paths are returned as they are.
+
+    When the app brings a newer version of a library flowgraph, an unedited copy is replaced
+    with it; an edited one is kept, and the new original is put beside it as "<name> (new).grc".
+    Copies made before this check existed (no record of what they were copied from) are
+    kept as "<name> (old copy).grc" and replaced, so a fixed flowgraph always runs."""
     if not os.path.abspath(flowgraph).startswith(os.path.abspath(BUNDLED) + os.sep):
         return flowgraph
     rel = os.path.relpath(flowgraph, BUNDLED)
     dst = os.path.join(user_folder(), rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    man = _manifest()
+    key = rel.replace(os.sep, "/")
+    new_sha = _sha(flowgraph)
     if not os.path.exists(dst):
         shutil.copy2(flowgraph, dst)
+    elif man.get(key) != new_sha:
+        cur = _sha(dst)
+        stem, ext = os.path.splitext(dst)
+        if cur == new_sha:
+            pass                                            # already the current version
+        elif key in man and cur == man[key]:
+            shutil.copy2(flowgraph, dst)                    # unedited copy of an older version
+        elif key in man:
+            shutil.copy2(flowgraph, stem + " (new)" + ext)  # edited: keep theirs, offer the new one
+            new_sha = man[key]
+        else:
+            try:
+                os.replace(dst, stem + " (old copy)" + ext)
+            except OSError:
+                pass
+            shutil.copy2(flowgraph, dst)
+    man[key] = new_sha
+    _save_manifest(man)
     readme = os.path.join(os.path.dirname(flowgraph), "README.md")
-    if os.path.exists(readme) and not os.path.exists(os.path.join(os.path.dirname(dst), "README.md")):
+    if os.path.exists(readme):
         shutil.copy2(readme, os.path.dirname(dst))
     return dst
 
@@ -153,7 +208,11 @@ def clean_env(companion: str) -> dict:
     path = env.get("PATH", "").split(os.pathsep)
     # drop our own environment's folders (the app may run from a different conda env or a bundle)
     ours = {os.path.normcase(os.path.abspath(p)) for p in (sys.prefix, getattr(sys, "_MEIPASS", sys.prefix))}
-    path = [p for p in path if p and not any(os.path.normcase(os.path.abspath(p)).startswith(o) for o in ours)]
+
+    def is_ours(folder: str) -> bool:
+        f = os.path.normcase(os.path.abspath(folder))
+        return any(f == o or f.startswith(o.rstrip(os.sep) + os.sep) for o in ours)
+    path = [p for p in path if p and not is_ours(p)]
     if root:
         if sys.platform == "win32":
             add = [root, os.path.join(root, "Library", "mingw-w64", "bin"), os.path.join(root, "Library", "usr", "bin"),

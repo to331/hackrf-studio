@@ -155,7 +155,7 @@ blocks:
     dev_args: ''
     gain: if_gain
     maxoutbuf: '0'
-    minoutbuf: '0'
+    minoutbuf: '1048576'
     samp_rate: samp_rate
     type: fc32
     vga: bb_gain

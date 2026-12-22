@@ -42,6 +42,7 @@ from scipy import signal
 
 from . import imbe
 from . import p25
+from .common import ChannelAfc
 
 UNVERIFIED = [
     "HDU Golay(18,6): data 6 bits then 11 parity bits of IMBE's Golay(23,12) generator (data in the low 6 "
@@ -606,7 +607,9 @@ class P25VoiceReceiver:
     """Decodes one P25 Phase 1 voice channel inside the IQ stream.
 
     fs: IQ rate; freq_offset: channel frequency minus the IQ centre (Hz); freq: the
-    channel's RF frequency (reported only); nac: only accept this NAC (None = any).
+    channel's RF frequency (reported only); nac: only accept this NAC (None = any);
+    afc_hz: start with this frequency correction (a control channel receiver's
+    stats()["afc_hz"]: same radio, same crystal error).
     process(iq) only queues a copy (radio thread); a worker thread decodes.
     threaded=False decodes inside process().  Outputs: take_audio() (8 kHz float32),
     take_audio_48k(), take_events(), stats()."""
@@ -616,7 +619,7 @@ class P25VoiceReceiver:
     MAX_AUDIO_S = 60.0            # audio not taken is dropped beyond this
 
     def __init__(self, fs: float, freq_offset: float, threaded: bool = True, freq: float = 0.0,
-                 nac: int | None = None, label: str | None = None):
+                 nac: int | None = None, label: str | None = None, afc_hz: float = 0.0):
         self.fs = float(fs)
         self.freq_offset = float(freq_offset)
         if abs(self.freq_offset) > 0.48 * self.fs:
@@ -626,6 +629,9 @@ class P25VoiceReceiver:
                "label": label or (f"P25 voice {self.freq / 1e6:.5f} MHz" if self.freq else "P25 voice")}
         self.chz = p25._Channelizer(self.fs, [self.freq_offset])
         self.chan = _VoiceChannel(self.chz.fs_out, cfg, self._on_frame)
+        self.afc = ChannelAfc(self.chz, [self.freq])
+        if afc_hz:
+            self.chz.set_shift(afc_hz)       # the control channel's correction (same radio, same ppm)
         self._lock = threading.Lock()
         self._cv = threading.Condition(self._lock)
         self._q: deque = deque()
@@ -721,6 +727,7 @@ class P25VoiceReceiver:
         self._cpu += time.thread_time() - t0
         if y.shape[1]:
             self.chan.feed(y[0], time.time())
+            self.afc.feed(y)
         self._sig_s += x.size / self.fs
         t1 = time.thread_time()
         c = self.call
@@ -962,7 +969,8 @@ class P25VoiceReceiver:
                     encrypted=bool(c and c["encrypted"]),
                     cpu_s_per_s=round(cpu / self._sig_s, 4) if self._sig_s > 0 else 0.0,
                     signal_s=round(self._sig_s, 2), backlog_s=round(backlog, 3), dropped_blocks=self.dropped,
-                    audio_buffered_s=round(audio_s, 2), fs=self.fs, channel_rate=self.chz.fs_out)
+                    audio_buffered_s=round(audio_s, 2), fs=self.fs, channel_rate=self.chz.fs_out,
+                    afc_hz=round(self.chz.shift_hz))
 
     def close(self) -> None:
         self._stop = True

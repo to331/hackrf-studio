@@ -99,10 +99,6 @@ def acw_bcast(sysdef, chan, pfix=0, ident1=0) -> int:
     return _bits((1, pfix, ident1, 0, 0, 3, 0, params), (1, 7, 13, 1, 3, 2, 3, 18))
 
 
-def acw_other(cat, typ, func, pfix=0, ident1=0, params=0) -> int:
-    return _bits((1, pfix, ident1, 0, cat, typ, func, params), (1, 7, 13, 1, 3, 2, 3, 18))
-
-
 def slot_bits(sys_code: int, acw: int, ccs: int = 0) -> np.ndarray:
     return np.concatenate([T.bits_of(codeword(ccsc_info(sys_code, ccs)), 64),
                            T.bits_of(codeword(acw), 64)]).astype(np.int8)

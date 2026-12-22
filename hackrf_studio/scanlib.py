@@ -19,6 +19,7 @@ Receive only: nothing here talks to a radio.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 import os
@@ -401,7 +402,15 @@ class ScanDatabase:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(self.to_dict(), fh, indent=1)
-        os.replace(tmp, path)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                # Windows: antivirus, the search indexer or OneDrive can hold the file for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.2)
         self.path = path
         return path
 
@@ -414,6 +423,13 @@ class ScanDatabase:
                 db = cls.from_dict(json.load(fh))
         except (OSError, ValueError, TypeError):
             db = cls()
+            if os.path.isfile(path):
+                # keep the unreadable file: the next save would otherwise replace it with an empty one
+                try:
+                    import shutil
+                    shutil.copy2(path, path + ".unreadable")
+                except OSError:
+                    pass
         db.path = path
         return db
 
@@ -527,8 +543,19 @@ def default_path() -> str:
 # RadioReference CSV import
 # --------------------------------------------------------------------------
 def _read_csv(path: str) -> list[list[str]]:
-    with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
-        return [r for r in csv.reader(fh) if any(c.strip() for c in r)]
+    """Rows of a CSV file as Excel and others save it: UTF-8 (with or without BOM) or the
+    Windows ANSI code page, separated by commas, or by semicolons (Excel in countries that
+    write 0,5) or tabs."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    delim = "\t" if "\t" in first else ";" if first.count(";") > first.count(",") else ","
+    rows = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
+    return [r for r in rows if any(c.strip() for c in r)]
 
 
 def _col(head, *names):
@@ -544,7 +571,10 @@ def _cell(r, i) -> str:
 
 def _freq_hz(s: str) -> float:
     """'851.0125' (MHz), '851012500' (Hz) or '851.0125 MHz' -> Hz (0 if not a frequency)."""
-    s = (s or "").lower().replace("mhz", "").replace(",", "").strip()
+    s = (s or "").lower().replace("mhz", "").strip()
+    if s.count(",") == 1 and "." not in s:
+        s = s.replace(",", ".")                    # decimal comma: 851,0125
+    s = s.replace(",", "")                         # thousands: 851,012,500
     try:
         v = float(s)
     except ValueError:

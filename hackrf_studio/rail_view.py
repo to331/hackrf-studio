@@ -565,7 +565,7 @@ class ChannelsPanel(QtWidgets.QWidget):
         self._version = -1
         n = 0
         try:
-            with open(path, newline="", encoding="utf-8") as fh:
+            with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
                 rows = list(csv.DictReader(fh))[-limit:]
         except (OSError, csv.Error):
             rows = []
@@ -582,7 +582,7 @@ class ChannelsPanel(QtWidgets.QWidget):
                                      "level_dbfs": float(r["level_dbfs"]) if r.get("level_dbfs") else None,
                                      "snr_db": float(r["snr_db"]) if r.get("snr_db") else None, "path": fp})
                 n += 1
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, TypeError):     # a short or hand-edited row
                 continue
         self.refresh()
         return n

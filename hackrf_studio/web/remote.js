@@ -81,7 +81,7 @@
       else if (r.status === 429) { $('loginMsg').textContent = 'Too many tries. Wait ' + Math.ceil(j.retry || 30) + ' s.'; }
       else { $('loginMsg').textContent = 'Wrong PIN'; $('pin').value = ''; }
     } catch (e) {
-      $('loginMsg').textContent = 'Cannot reach the PC';
+      $('loginMsg').textContent = "Can't reach the PC: is HackRF Studio running, with remote access on?";
     } finally {
       $('loginBtn').disabled = false;
     }
@@ -148,7 +148,10 @@
     };
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && loggedIn && !ws) connect();
+    if (document.visibilityState !== 'visible') return;
+    if (loggedIn && !ws) connect();
+    // phones suspend (iOS: "interrupt") audio while the page is in the background
+    if (audioOn && actx && actx.state !== 'running') { actx.resume().catch(() => { }); nextT = 0; }
   });
 
   function onJson(m) {
@@ -454,7 +457,7 @@
   $('vol').addEventListener('input', () => { if (gainNode) gainNode.gain.value = +$('vol').value; });
   function startAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) { toast('This browser cannot play audio'); return; }
+    if (!AC) { toast("This browser can't play audio"); return; }
     if (!actx) {
       actx = new AC();
       gainNode = actx.createGain();

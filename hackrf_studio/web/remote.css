@@ -26,6 +26,8 @@ a { color: var(--acc); }
 #loginForm { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; text-align: center; }
 #loginForm .logo { width: 64px; height: 64px; margin: 0 auto; }
 #loginForm p { color: var(--dim); margin: 0 0 6px; }
+/* iPhone Safari zooms the page into any text box under 16 px */
+input:not([type=range]):not([type=checkbox]), select { font-size: max(16px, 1em); }
 #pin { font-size: 24px; text-align: center; letter-spacing: .25em; }
 
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 10px 4px;

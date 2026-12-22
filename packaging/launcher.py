@@ -5,6 +5,11 @@ import traceback
 
 
 def _setup_frozen_paths():
+    # The windowed .exe has no console: sys.stdout/stderr are None, and a library that writes
+    # to them directly (sys.stderr.write, faulthandler, logging) would raise.
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
     # Make SoapySDR load the HackRF module bundled with the app, not one from
     # wherever it was built.
@@ -55,7 +60,7 @@ def _report_crash():
     if os.name == "nt":
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text[-1500:], "HackRF Studio failed to start", 0x10)
-    else:
+    elif sys.stderr is not None:
         sys.stderr.write(text)
 
 

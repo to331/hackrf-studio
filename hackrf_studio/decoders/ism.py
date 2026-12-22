@@ -157,7 +157,6 @@ def _merge_glitches(starts, ends, min_len: int):
     while changed and st:
         changed = False
         # short gaps: join the pulses around them
-        i = 0
         ns, ne = [st[0]], [en[0]]
         for k in range(1, len(st)):
             if st[k] - ne[-1] < min_len:
@@ -173,7 +172,6 @@ def _merge_glitches(starts, ends, min_len: int):
             changed = True
             st = [a for a, _ in keep]
             en = [b for _, b in keep]
-        i += 1
     return st, en
 
 
@@ -404,7 +402,6 @@ class IsmReceiver:
         start = self._ring_end
         self._ring.append((start, x))
         self._ring_end = start + x.size
-        self._wall_end = wall
         # stream clock: sample n was received at t_anchor + n / fs.  Re-anchored when the
         # wall clock runs ahead of the samples (lost samples, a stalled radio); when blocks
         # come faster than real time (files, tests) the times stay in order and spaced right.
@@ -470,6 +467,11 @@ class IsmReceiver:
         mean = b.spec / max(1, b.n_active)
         hot = mean > self._floor * self.thr
         self._floor[hot] = mean[hot]
+        # the whole band rose (gain turned up, a junk first block set the floor too low):
+        # every frame is "active", so the quiet-frame update never runs.  Re-learn the floor.
+        lift = float(np.median((mean / self._floor)[self.usable]))
+        if lift > 2.0:
+            np.maximum(self._floor, mean, out=self._floor)
 
     def _trim_ring(self):
         keep_from = self._ring_end - int(1.3 * MAX_BURST_S * self.fs)
@@ -819,6 +821,7 @@ class SensorTracker:
 
     MAX_LOG = 5000
     MAX_UNKNOWN = 1000
+    MAX_DEVICES = 2000          # hours near a road: every passing car adds four TPMS IDs
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -855,6 +858,11 @@ class SensorTracker:
                      "kind": e.get("kind", ""), "protocol": e.get("protocol", ""), "first_seen": e["time"],
                      "count": 0, "fields": {}}
                 self.devices[k] = d
+                if len(self.devices) > self.MAX_DEVICES:
+                    old = sorted((kk for kk in self.devices if kk != k),
+                                 key=lambda kk: self.devices[kk].get("last_seen", 0))
+                    for kk in old[:len(self.devices) - self.MAX_DEVICES * 9 // 10]:
+                        del self.devices[kk]
             d["fields"].update(e["fields"])
             d["last_seen"] = e["time"]
             d["count"] += 1

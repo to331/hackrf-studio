@@ -78,6 +78,7 @@
     }
   }
   async function poll() {
+    if (document.hidden) { setTimeout(poll, 2000); return; }      // no polling from a background tab
     try {
       const r = await fetch('/api/trackers', { credentials: 'same-origin', cache: 'no-store' });
       if (r.status === 401) { location.href = '/'; return; }

@@ -30,7 +30,7 @@ class DecodersView(QtWidgets.QWidget):
         box = QtWidgets.QGroupBox("Decoders")
         g = QtWidgets.QGridLayout(box)
         self.auto = QtWidgets.QCheckBox("Pick automatically for each mode and frequency")
-        self.auto.setChecked(settings.value("decoders_auto", "true") == "true")
+        self.auto.setChecked(str(settings.value("decoders_auto", "true")).lower() == "true")
         self.auto.setToolTip("Wideband FM: RDS. Narrowband FM: tone codes and DTMF. CW: Morse.\n"
                              "Frequencies in the list can add their own (APRS on 144.390, SAME on NOAA weather).")
         self.auto.toggled.connect(lambda on: self.settings.setValue("decoders_auto", "true" if on else "false"))

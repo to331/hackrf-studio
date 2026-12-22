@@ -268,7 +268,12 @@ class AircraftView(QtWidgets.QWidget):
 
     def _gps_target(self) -> str:
         if self.gps_src.currentData() == "serial":
-            return self.gps_port.currentData() or self.gps_port.currentText().split()[0] if self.gps_port.currentText() else ""
+            # the box is editable: a typed port (COM7) doesn't change the selected item's data
+            text = self.gps_port.currentText().strip()
+            if not text:
+                return ""
+            i = self.gps_port.findText(text)
+            return (self.gps_port.itemData(i) if i >= 0 else None) or text.split()[0]
         return self.gps_host.text().strip()
 
     def _start_gps(self):

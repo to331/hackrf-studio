@@ -352,8 +352,6 @@ class _Channel:
         self.chain = DecimationChain(fs, 48_000.0, 24_000.0)
         self.rate = self.chain.out_rate
         self.prev = np.complex64(1)
-        # the radio's frequency error (a few kHz is normal at 162 MHz) shifts the
-        # FM output; take the middle of its local highs and lows as the zero line
         self.post = lowpass(self.rate, 0.6 * BAUD, 31)     # FM-detector noise is mostly above the data
         self.post_pw = Fir(self.post.f.b)                   # same delay for the signal power
         # the radio's frequency error (a few kHz is normal at 162 MHz) shifts the

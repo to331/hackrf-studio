@@ -7,6 +7,8 @@ second and calls finder.track() / resume() / reset_peak() from its buttons.
 """
 from __future__ import annotations
 
+import html
+import os
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -53,7 +55,7 @@ class HotspotsView(QtWidgets.QWidget):
         self.band_boxes = {}
         for label in BANDS:
             cb = QtWidgets.QCheckBox(label)
-            cb.setChecked(label.startswith("2.4") or bool(settings and settings.value("hotspots_5g", False, bool)))
+            cb.setChecked(label.startswith("2.4") or bool(settings and settings.value("hotspots_5g", False, type=bool)))
             self.band_boxes[label] = cb
             bar.addWidget(cb)
         self.only_open = QtWidgets.QCheckBox("Only open networks")
@@ -67,6 +69,7 @@ class HotspotsView(QtWidgets.QWidget):
         bar.addWidget(self.btn_stop)
         lay.addLayout(bar)
         self.status = QtWidgets.QLabel("Not running.")
+        self.status.setTextFormat(QtCore.Qt.RichText)           # text set here is escaped first
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
 
@@ -77,6 +80,7 @@ class HotspotsView(QtWidgets.QWidget):
         self.meter.setTextVisible(False)
         self.meter.setMinimumHeight(28)
         self.meter_lbl = QtWidgets.QLabel("Pick a network and press 🎯 Find.")
+        self.meter_lbl.setTextFormat(QtCore.Qt.PlainText)      # network names come off the air
         self.meter_lbl.setMinimumWidth(300)
         f = self.meter_lbl.font()
         f.setPointSize(f.pointSize() + 3)
@@ -167,11 +171,11 @@ class HotspotsView(QtWidgets.QWidget):
             self.refresh(self.finder.snapshot())
 
     def refresh(self, snap: dict) -> None:
-        st = snap.get("status", "")
+        st = html.escape(str(snap.get("status", "")))       # may hold a network name heard off the air
         if snap.get("sweeps"):
             st += f" · pass {snap['sweeps'] + 1}"
         for note in snap.get("notes") or []:
-            st += f" · <span style='color:#c80'>{note}</span>"
+            st += f" · <span style='color:#c80'>{html.escape(str(note))}</span>"
         self.status.setText(st)
         self.rows = list(snap.get("hotspots") or [])
         self._fill()
@@ -263,8 +267,13 @@ class HotspotsView(QtWidgets.QWidget):
         self._fill()
 
     def _save_csv(self):
-        p, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save hotspot list", "wifi_hotspots.csv",
+        docs = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DocumentsLocation) or os.path.expanduser("~")
+        p, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save hotspot list", os.path.join(docs, "wifi_hotspots.csv"),
                                                      "CSV (*.csv)")
         if p:
-            n = H.save_csv(self.rows, p)
-            self.status.setText(f"Saved {n} networks to {p}")
+            try:
+                n = H.save_csv(self.rows, p)
+            except OSError as e:
+                QtWidgets.QMessageBox.warning(self, "Save CSV", f"Couldn't save (is the file open in Excel?):\n{e}")
+                return
+            self.status.setText(html.escape(f"Saved {n} networks to {p}"))

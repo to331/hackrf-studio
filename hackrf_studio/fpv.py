@@ -883,34 +883,6 @@ class VideoDecoder:
             self._resp[key] = r
         return r
 
-    def _chroma(self, spec: np.ndarray, lf: int, mc: int, sp: _Spec) -> np.ndarray:
-        """Complex chroma around the colour subcarrier, shifted to 0 Hz, at fd/4 (luma index = 4 x this).
-
-        c = A(t) for chroma Re{A e^(j w t)}, in Hz of deviation; |burst| = depth/2 nominal.
-        """
-        key = ("chroma", sp.name, lf, mc)
-        r = self._resp.get(key)
-        if r is None:
-            k0 = int(round(sp.fsc * lf / self.fs))
-            half = min(int(1.0e6 * lf / self.fs), mc // 2 - 1)
-            j = np.arange(-half, half + 1)
-            ok = (k0 + j >= 0) & (k0 + j < spec.size)
-            w = _taper(np.abs(j) * self.fs / lf, 0.6e6, 1.0e6) * (2.0 * mc / lf * self.fs / (2.0 * np.pi))
-            r = (k0 + j[ok], j[ok] % mc, w[ok].astype(np.float32))
-            self._resp[key] = r
-        src, dst, w = r
-        y = np.zeros(mc, np.complex64)
-        y[dst] = spec[src] * w
-        return sfft.ifft(y)
-
-    @staticmethod
-    def _shaped(spec: np.ndarray, resp: np.ndarray, m: int) -> np.ndarray:
-        k = m // 2 + 1
-        y = np.zeros(k, np.complex64)
-        j = min(k, spec.size)
-        np.multiply(spec[:j], resp[:j], out=y[:j])
-        return sfft.irfft(y, m)
-
     def _decode_chunk(self, x: np.ndarray, abs0, epoch) -> None:
         c0 = time.thread_time()
         fs = self.fs

@@ -145,7 +145,7 @@ class HotspotTracker:
 def save_csv(rows: list[dict], path: str) -> int:
     cols = ["ssid", "bssid", "security", "open", "channel", "band", "rssi", "rssi_max", "vendor", "beacons",
             "first", "last"]
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:      # BOM: Excel reads names as UTF-8
         w = csv.writer(f)
         w.writerow(cols)
         for r in rows:

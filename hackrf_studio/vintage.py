@@ -70,8 +70,18 @@ class NeedleMeter(QtWidgets.QWidget):
         self.setMinimumSize(170, 104)
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
         self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(16)
         self._timer.timeout.connect(self._step)
-        self._timer.start(16)
+
+    # animate only while on screen (the other styles hide the front panel)
+    def showEvent(self, ev):
+        self._t = time.monotonic()
+        self._timer.start()
+        super().showEvent(ev)
+
+    def hideEvent(self, ev):
+        self._timer.stop()
+        super().hideEvent(ev)
 
     def set_finish(self, finish: dict) -> None:
         self.finish = finish
@@ -174,9 +184,17 @@ class DialStrip(QtWidgets.QWidget):
         self.span = 2e6
         self.setMinimumHeight(58)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
-        t = QtCore.QTimer(self)
-        t.timeout.connect(self._step)
-        t.start(16)
+        self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._step)
+
+    def showEvent(self, ev):
+        self._timer.start()
+        super().showEvent(ev)
+
+    def hideEvent(self, ev):
+        self._timer.stop()
+        super().hideEvent(ev)
 
     def set_finish(self, finish: dict) -> None:
         self.finish = finish
@@ -261,7 +279,7 @@ class PushButton(QtWidgets.QPushButton):
 class FrontPanel(QtWidgets.QFrame):
     """The strip across the top: dial, S-meter, VU meter and a row of push buttons.
 
-    buttons: [(label, callback)] wired by the app (mode keys, mute, start/stop ...)."""
+    buttons: {key: QPushButton}, added by the app with add_key() (mode keys, mute, power)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -333,7 +351,7 @@ class FrontPanel(QtWidgets.QFrame):
 
     # values from the radio
     def show_signal(self, db: float) -> None:
-        """Channel level in dBFS -> S-meter (S1 at -110, S9 at -73, +40 at -33 dBFS; 6 dB per S-unit)."""
+        """Channel level in dBFS -> S-meter (S1 at -121, S9 at -73, +40 at -33 dBFS; 6 dB per S-unit)."""
         if db <= -73:
             v = max(0.0, (db + 121) / 48 * 0.6)
         else:

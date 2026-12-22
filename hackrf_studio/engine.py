@@ -59,35 +59,60 @@ class RadioEngine:
         self._lock = threading.Lock()
         self._cmds: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
+        self._run_state: dict | None = None   # the current radio thread's stop flag and hand-over state
+        self._release_lock = threading.Lock()
         self._running = False
 
     # ------------------------------------------------------------------ control
+    # A stalled HackRF read gives up after about 2 s, restarts the stream and waits 2 s more,
+    # so the radio thread can take a while to notice it should stop.
+    STOP_TIMEOUT_S = 8.0
+
     def start(self, source: IQSource) -> None:
         self.stop()
         self.source = source
         self.error = None
         self._new_demod()
+        self._run_state = run = {"stop": threading.Event(), "done": False, "abandoned": False}
         self._running = True
-        self._thread = threading.Thread(target=self._run, name="radio", daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(source, run), name="radio", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._running = False
-        if self._thread is not None:
-            self._thread.join(timeout=3)
-            self._thread = None
+        run, self._run_state = self._run_state, None
+        t, self._thread = self._thread, None
+        if run is not None:
+            run["stop"].set()
+        if t is not None:
+            t.join(timeout=self.STOP_TIMEOUT_S)
+        stuck = t is not None and t.is_alive()
+        self._flush_commands(run_them=not stuck)
         self._stop_iq_rec()
-        if self.source is not None:
-            src, self.source = self.source, None
+        src, self.source = self.source, None
+        if src is None:
+            return
+        if stuck:
+            # The radio thread is still inside a read. Closing the device under it can crash
+            # the driver, so the thread releases the device itself when the read returns.
+            with self._release_lock:
+                if not run["done"]:
+                    run["abandoned"] = True
+                    return
+        _release(src)
+
+    def _flush_commands(self, run_them: bool) -> None:
+        """Commands queued just before a stop (e.g. "stop the audio recording") still run,
+        here, now that the radio thread has finished; dropped if it is stuck."""
+        while True:
             try:
-                src.stop()
-            except Exception:
-                pass
-            close = getattr(src, "close", None)
-            if close:
+                fn = self._cmds.get_nowait()
+            except queue.Empty:
+                return
+            if run_them:
                 try:
-                    close()  # always release the device, even after an error
-                except Exception:
+                    fn()
+                except Exception:  # noqa: BLE001 - the source is being closed anyway
                     pass
 
     def call(self, fn) -> None:
@@ -144,12 +169,17 @@ class RadioEngine:
     def set_fft_size(self, n: int):
         self.call(lambda: setattr(self, "fft_size", int(n)))
 
+    # A recording that can't be written (folder gone, no permission, disk full) is reported
+    # through `hook_error` and stops; the radio keeps going.
     def start_iq_recording(self, base_path: str, fmt: str):
         def f():
             self._stop_iq_rec()
             s = self.source
-            self.iq_rec = IQRecorder(base_path, s.sample_rate, s.center_freq, fmt,
-                                     description=f"Recorded while listening at {self.listen_freq/1e6:.4f} MHz")
+            try:
+                self.iq_rec = IQRecorder(base_path, s.sample_rate, s.center_freq, fmt,
+                                         description=f"Recorded while listening at {self.listen_freq / 1e6:.4f} MHz")
+            except OSError as e:
+                self.hook_error = f"Can't record IQ: {e}"
         self.call(f)
 
     def stop_iq_recording(self):
@@ -158,15 +188,18 @@ class RadioEngine:
     def start_wav_recording(self, path: str):
         def f():
             self._stop_wav_rec()
-            self.wav_rec = WavRecorder(path, AUDIO_RATE)
+            try:
+                self.wav_rec = WavRecorder(path, AUDIO_RATE)
+            except OSError as e:
+                self.hook_error = f"Can't record audio: {e}"
         self.call(f)
 
     def stop_wav_recording(self):
         self.call(self._stop_wav_rec)
 
     def shutdown(self):
+        self.stop()            # first, so the radio thread isn't writing to the WAV file as it closes
         self._stop_wav_rec()
-        self.stop()
 
     # ------------------------------------------------------------------ polling
     def take_spectra(self) -> list[np.ndarray]:
@@ -181,14 +214,28 @@ class RadioEngine:
 
     # ------------------------------------------------------------------ internals
     def _stop_iq_rec(self):
-        if self.iq_rec is not None:
-            self.iq_rec.close()
-            self.iq_rec = None
+        rec, self.iq_rec = self.iq_rec, None
+        if rec is not None:
+            rec.close()
 
     def _stop_wav_rec(self):
-        if self.wav_rec is not None:
-            self.wav_rec.close()
-            self.wav_rec = None
+        rec, self.wav_rec = self.wav_rec, None
+        if rec is not None:
+            rec.close()
+
+    def _push_recording(self, kind: str, block) -> None:
+        """Feed the IQ or WAV recorder; one that failed to write is closed and reported."""
+        rec = self.iq_rec if kind == "IQ" else self.wav_rec
+        if rec is None:
+            return
+        if rec.error:
+            self.hook_error = f"{kind} recording stopped: {rec.error}"
+            if kind == "IQ":
+                self._stop_iq_rec()
+            else:
+                self._stop_wav_rec()
+            return
+        rec.push(block)
 
     def _new_demod(self):
         s = self.source
@@ -278,8 +325,8 @@ class RadioEngine:
             self._ovl_last = now
         self.overload = now - self._ovl_last < self.OVERLOAD_HOLD_S
 
-    def _run(self):
-        src = self.source
+    def _run(self, src: IQSource, run: dict):
+        stop = run["stop"]
         self._ovl_cfg = None
         self._ovl_quiet_until = 0.0
         self._ovl_last = -1e9
@@ -287,8 +334,8 @@ class RadioEngine:
             src.start()
             last_psd = 0.0
             last_ovf = getattr(src, "overflows", 0)
-            while self._running:
-                while True:
+            while not stop.is_set():
+                while not stop.is_set():
                     try:
                         self._cmds.get_nowait()()
                     except queue.Empty:
@@ -297,12 +344,13 @@ class RadioEngine:
                 n = max(16384, int(fs * 0.02)) // 1024 * 1024   # ~20 ms per block
                 center = src.center_freq
                 iq = src.read(n)
+                if stop.is_set():
+                    break
                 ovf = getattr(src, "overflows", 0)
                 gap = ovf != last_ovf
                 last_ovf = ovf
 
-                if self.iq_rec is not None:
-                    self.iq_rec.push(iq)
+                self._push_recording("IQ", iq)
                 scrub = self.scrub
                 if scrub is not None:
                     try:
@@ -340,14 +388,35 @@ class RadioEngine:
                         audio = np.zeros(int(n * AUDIO_RATE / fs), np.float32)
                     if self.audio:
                         self.audio.write(audio)
-                    if self.wav_rec is not None:
-                        self.wav_rec.push(audio)
+                    self._push_recording("WAV", audio)
         except Exception as e:
-            self.error = f"{type(e).__name__}: {e}"
-            traceback.print_exc()
+            if not stop.is_set():          # an error after a stop request is nobody's business
+                self.error = f"{type(e).__name__}: {e}"
+                traceback.print_exc()
         finally:
-            try:
-                src.stop()
-            except Exception:
-                pass
-            self._running = False
+            with self._release_lock:
+                run["done"] = True
+                abandoned = run["abandoned"]
+            if abandoned:
+                _release(src)              # stop() gave up waiting for us: release the device here
+            else:
+                try:
+                    src.stop()
+                except Exception:
+                    pass
+            if self._run_state is run:
+                self._running = False
+
+
+def _release(src: IQSource) -> None:
+    """Stop the stream and close the source (always releases the device, even after an error)."""
+    try:
+        src.stop()
+    except Exception:
+        pass
+    close = getattr(src, "close", None)
+    if close:
+        try:
+            close()
+        except Exception:
+            pass

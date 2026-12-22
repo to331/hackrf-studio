@@ -203,12 +203,6 @@ def aach_value(header: int, f1: int, f2: int) -> int:
     return ((header & 3) << 12) | ((f1 & 0x3F) << 6) | (f2 & 0x3F)
 
 
-def aach_usage(header: int, f1: int) -> str:
-    if header == 0:
-        return "common control"
-    return {0: "unallocated", 1: "assigned control", 2: "common control", 3: "reserved"}.get(f1, f"traffic (UM {f1})")
-
-
 # --------------------------------------------------------------------------
 # Bit reader / writer
 # --------------------------------------------------------------------------
@@ -982,6 +976,7 @@ class TETRAReceiver(TrunkReceiverBase):
     PROTOCOL = "tetra"
     CHANNELIZER = ChannelizerTetra
     TARGET = 100e3
+    AFC_THRESH_HZ = 3000.0              # differential pi/4-DQPSK fails near 5 kHz (90 deg per symbol)
 
     def _make_demods(self, fs_out, cfg, row):
         return [_TetraDemod(fs_out, cfg, row)]

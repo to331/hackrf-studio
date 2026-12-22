@@ -25,6 +25,10 @@ SOURCES = [("manual", "Typed in (manual)"), ("windows", "Windows Location"),
            ("serial", "USB / serial GPS (NMEA)"), ("network", "NMEA over the network (TCP)")]
 BAUD_RATES = [4800, 9600, 19200, 38400, 57600, 115200]
 STALE_S = 10.0           # no fix for this long -> "no fix"
+# Windows Location only reports when the position changes (Wi-Fi positions hardly ever do),
+# so a quiet minute there is normal
+STALE_WINDOWS_S = 600.0
+NOT_NMEA_S = 6.0         # bytes arriving but no NMEA sentence this long -> probably the wrong baud rate
 
 
 @dataclass
@@ -166,7 +170,7 @@ class _LineReader(threading.Thread):
                 else:
                     self._run_tcp()
             except Exception as e:  # noqa: BLE001 - report and retry
-                self._status(f"{type(e).__name__}: {e}")
+                self._status(str(e) if type(e) is ConnectionError and str(e) else f"{type(e).__name__}: {e}")
             if self.stop_evt.wait(3.0):
                 break
 
@@ -177,9 +181,20 @@ class _LineReader(threading.Thread):
             self._status("USB GPS support (pyserial) isn't installed in this copy of the app.")
             self.stop_evt.set()
             return
-        with serial.Serial(self.target, self.baud, timeout=1.0) as port:
+        try:
+            port = serial.Serial(self.target, self.baud, timeout=1.0)
+        except serial.SerialException as e:
+            text = str(e)
+            if "denied" in text.lower() or "busy" in text.lower() or isinstance(e.__context__, PermissionError):
+                raise ConnectionError(f"Can't open {self.target}: another program may be using it (close "
+                                      "any other GPS or map software). Retrying…") from None
+            if "FileNotFound" in text or "cannot find" in text.lower() or "No such file" in text:
+                raise ConnectionError(f"{self.target} isn't there: is the GPS plugged in? Retrying…") from None
+            raise
+        with port:
             self._status(f"Connected to {self.target} at {self.baud} baud, waiting for a fix…")
             buf = b""
+            got_bytes = None                  # when bytes first came without a sentence
             while not self.stop_evt.is_set():
                 chunk = port.read(512)
                 if not chunk:
@@ -187,13 +202,23 @@ class _LineReader(threading.Thread):
                 buf += chunk
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
-                    self.out.put(("line", line.decode("ascii", "replace")))
+                    text = line.decode("ascii", "replace")
+                    if text.lstrip().startswith("$"):
+                        got_bytes = -1.0      # NMEA is coming: the baud rate is right
+                    self.out.put(("line", text))
                 buf = buf[-4096:]
+                if got_bytes is None:
+                    got_bytes = time.monotonic()
+                elif got_bytes > 0 and time.monotonic() - got_bytes > NOT_NMEA_S:
+                    got_bytes = -1.0
+                    self._status(f"Data is arriving on {self.target} but it isn't GPS (NMEA) text: "
+                                 "try another baud rate (most USB GPS use 4800 or 9600).")
 
     def _run_tcp(self):
-        host, _, port = self.target.rpartition(":")
-        if not host:
-            host, port = self.target, "10110"
+        host, _, port = self.target.strip().rpartition(":")
+        if not host or not port.isdigit():
+            host, port = self.target.strip(), "10110"
+        host = host.strip("[]")                  # [::1]:10110
         with socket.create_connection((host, int(port)), timeout=5.0) as s:
             s.settimeout(1.0)
             self._status(f"Connected to {host}:{port}, waiting for a fix…")
@@ -329,7 +354,8 @@ class GpsManager(QtCore.QObject):
                 if fix is not None:
                     fix.source = self.kind
                     self._new_fix(fix)
-        if self.kind != "manual" and self.fix is not None and time.time() - self.fix.time > STALE_S:
+        stale = STALE_WINDOWS_S if self.kind == "windows" else STALE_S
+        if self.kind != "manual" and self.fix is not None and time.time() - self.fix.time > stale:
             self._set_status("No GPS fix right now (last one "
                              f"{int(time.time() - self.fix.time)} s ago).")
 

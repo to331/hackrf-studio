@@ -51,6 +51,7 @@ from scipy import signal
 
 from .acars import Channelizer as _AcarsChannelizer
 from .acars import plan_tuning as _acars_plan_tuning
+from .common import ChannelAfc
 from .p25 import crc_ccitt
 
 UNVERIFIED = [
@@ -388,6 +389,7 @@ class TrunkReceiverBase:
     PROTOCOL = "?"
     CHANNELIZER = Channelizer4FSK
     TARGET = 20e3
+    AFC_THRESH_HZ = 4000.0              # frequency error the demodulators handle by themselves
     MAX_QUEUE_BYTES = 128 << 20
 
     def __init__(self, fs: float, channels: list[dict], threaded: bool = True):
@@ -401,6 +403,7 @@ class TrunkReceiverBase:
         self.channels = []
         for i, c in enumerate(channels):
             self.channels += self._make_demods(self.chz.fs_out, dict(c), i)
+        self.afc = ChannelAfc(self.chz, [c.get("freq", 0.0) for c in channels], self.AFC_THRESH_HZ)
         self._lock = threading.Lock()
         self._cv = threading.Condition(self._lock)
         self._q: deque = deque()
@@ -493,6 +496,7 @@ class TrunkReceiverBase:
         if y.shape[1]:
             for ch in self.channels:
                 ch.feed(y[ch.row], now)
+            self.afc.feed(y, [ch.row for ch in self.channels if ch.messages])
         self._sig_s += x.size / self.fs
         self._collect()
 
@@ -545,7 +549,8 @@ class TrunkReceiverBase:
                 "locked": any(c["locked"] for c in chans),
                 "cpu_s_per_s": round(cpu / self._sig_s, 4) if self._sig_s > 0 else 0.0,
                 "signal_s": round(self._sig_s, 2), "backlog_s": round(backlog, 3),
-                "dropped_blocks": self.dropped, "fs": self.fs, "channel_rate": self.chz.fs_out}
+                "dropped_blocks": self.dropped, "fs": self.fs, "channel_rate": self.chz.fs_out,
+                "afc_hz": round(self.chz.shift_hz)}
 
     def close(self) -> None:
         """Stops the worker; process() and gap() do nothing afterwards."""

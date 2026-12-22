@@ -85,7 +85,7 @@ if GPU:
                 datas.append((src, os.path.join("cuda", "include", sub)))
     edition_txt = os.path.join(ROOT, "build", "edition.txt")
     os.makedirs(os.path.dirname(edition_txt), exist_ok=True)
-    with open(edition_txt, "w") as f:
+    with open(edition_txt, "w", encoding="utf-8") as f:
         f.write("gpu\n")
     datas.append((edition_txt, "."))
 
@@ -124,8 +124,9 @@ a = Analysis(
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )
-# Drop Qt modules the app never uses (3D, charts, multimedia, QML controls...).
-# QtWebEngine still needs Qml/Quick/QmlModels, WebChannel, Positioning and Network.
+# Drop Qt modules the app never uses (3D, charts, QML controls...).
+# QtWebEngine still needs Qml/Quick/QmlModels, WebChannel, Positioning and Network, and the
+# Digital TV player needs Multimedia (with its FFmpeg backend).
 _UNUSED_QT = (
     "3d", "quick3d", "charts", "datavisualization", "graphs", "spatialaudio",
     "location", "pdf", "labs", "designer", "sensors", "serialport", "serialbus", "bluetooth",

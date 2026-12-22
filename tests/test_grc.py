@@ -40,3 +40,18 @@ def test_clean_env_activates_gnuradio_env(tmp_path, monkeypatch):
     assert "PYTHONHOME" not in env and "QT_PLUGIN_PATH" not in env
     assert env["CONDA_PREFIX"] == str(root)
     assert str(root) in env["PATH"].split(os.pathsep)[:6] or os.path.join(str(root), "bin") in env["PATH"]
+
+
+def test_outdated_copies_are_replaced(tmp_path, monkeypatch):
+    monkeypatch.setattr(grc, "user_folder", lambda: str(tmp_path / "mine"))
+    fg = grc.library()[0]["path"]
+    rel = os.path.relpath(fg, grc.BUNDLED)
+    dst = tmp_path / "mine" / rel
+    dst.parent.mkdir(parents=True)
+    dst.write_text("old version from 0.9.1")              # copy made before the manifest existed
+    assert grc.working_copy(fg) == str(dst)
+    assert dst.read_bytes() == open(fg, "rb").read()
+    assert (dst.parent / (dst.stem + " (old copy).grc")).exists()
+    dst.write_text(dst.read_text() + "\n# my edit\n")      # edited copy survives a later call
+    grc.working_copy(fg)
+    assert dst.read_text().endswith("# my edit\n")

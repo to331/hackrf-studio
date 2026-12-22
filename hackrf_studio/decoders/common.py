@@ -221,3 +221,69 @@ def fm_modulate(baseband: np.ndarray, fs: float, deviation: float, offset: float
     inst = offset + deviation * baseband
     ph = phase + 2 * math.pi * np.cumsum(inst) / fs
     return np.exp(1j * ph).astype(np.complex64)
+
+
+class ChannelAfc:
+    """Frequency correction shared by the channels of one channelizer.
+
+    A HackRF's crystal is off by up to ~20 ppm (17 kHz at 850 MHz): more than a 12.5 kHz
+    channel filter lets through, so a control channel can sit right at its filter edge.
+    The error is the same (in ppm) for every channel of one tuning, so one correction is
+    kept for all of them: every WINDOW_S of channel samples the mean frequency of the
+    channels (phase of the lag-1 autocorrelation, i.e. power weighted) is measured, and
+    when two windows in a row agree that it is more than thresh_hz off, the
+    channelizer's shift moves (chz.set_shift).  The demodulators cope with a few kHz
+    themselves and a step in mid-frame costs that frame, so thresh_hz is set just
+    under what they tolerate: corrections are rare and only made when needed.  Channels that decoded something lately
+    are measured alone, so an idle neighbour can't drag a locked channel away.  The
+    shift is kept across gaps and retunes (it is the radio's error, not the signal's)."""
+
+    WINDOW_S = 0.25
+    GAIN = 0.8
+
+    def __init__(self, chz, freqs=(), thresh_hz: float = 4000.0):
+        self.chz = chz
+        self.fs = float(chz.fs_out)
+        f = max((abs(float(v)) for v in freqs), default=0.0)
+        self.max_hz = 25e-6 * f if f > 1e6 else 20e3
+        self.thresh = max(float(thresh_hz), 0.75 * chz.bin_hz)
+        self._r = np.zeros(0, np.complex128)
+        self._n = 0
+        self._pending = 0.0
+        self._good: dict[int, int] = {}      # row -> windows left in which it counts as locked
+
+    @property
+    def shift_hz(self) -> float:
+        return self.chz.shift_hz
+
+    def feed(self, y: np.ndarray, good_rows=()) -> None:
+        """y: the channelizer's (C, n) output; good_rows: rows that decoded something in it."""
+        if y.ndim != 2 or y.shape[1] < 2:
+            return
+        for r in good_rows:
+            self._good[int(r)] = 2
+        r1 = np.einsum("ij,ij->i", y[:, 1:], np.conj(y[:, :-1]), dtype=np.complex128)
+        if self._r.size != r1.size:
+            self._r = np.zeros(r1.size, np.complex128)
+        self._r += r1
+        self._n += y.shape[1]
+        if self._n < self.WINDOW_S * self.fs:
+            return
+        rows = [r for r in self._good if r < self._r.size]
+        tot = complex(self._r[rows].sum()) if rows else complex(self._r.sum())
+        self._r[:] = 0
+        self._n = 0
+        self._good = {r: k - 1 for r, k in self._good.items() if k > 1}
+        if not (abs(tot) > 0 and math.isfinite(tot.real) and math.isfinite(tot.imag)):
+            return
+        est = math.atan2(tot.imag, tot.real) * self.fs / (2 * math.pi)
+        if abs(est) < self.thresh:
+            self._pending = 0.0
+            return
+        if self._pending == 0.0 or (self._pending > 0) != (est > 0):
+            self._pending = est
+            return
+        self._pending = 0.0
+        new = min(max(self.chz.shift_hz + self.GAIN * est, -self.max_hz), self.max_hz)
+        if abs(new - self.chz.shift_hz) >= 0.5 * self.chz.bin_hz:
+            self.chz.set_shift(new)

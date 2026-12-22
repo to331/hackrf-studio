@@ -1,6 +1,6 @@
 """Skins: the whole look of the app (window colours, spectrum, waterfall, frequency display).
 
-Pick one under Tools > Skin; it's saved, applies straight away, and Reset layout
+Pick one from the Skins menu; it's saved, applies straight away, and Reset layout
 doesn't touch it.
 """
 from __future__ import annotations
@@ -58,12 +58,11 @@ SKINS = [
          "#ececec", "#ffffff", "#1a1a1a", "#1565c0", "#ffffff",
          "#0d47a1", (13, 71, 161, 35), "#e65100", "#d50000", 0.3, "#ffffff", "#424242",
          ("viridis",), "#ffffff", "#0d47a1"),
-]
-SKINS.append(
     Skin("starship", "Starship", "Black console glass with amber, lavender and sky-blue light bars.",
          "#000000", "#05060a", "#ffcc99", "#ff9c3a", "#000000",
          "#99ccff", (153, 204, 255, 40), "#cc99cc", "#ff9c3a", 0.18, "#000000", "#c9a0dc",
-         ("#000000", "#1a0d33", "#5a3d8a", "#cc6699", "#ff9c3a", "#ffe8c2"), "#000000", "#ff9c3a"))
+         ("#000000", "#1a0d33", "#5a3d8a", "#cc6699", "#ff9c3a", "#ffe8c2"), "#000000", "#ff9c3a"),
+]
 BY_KEY = {s.key: s for s in SKINS}
 DEFAULT = "midnight"
 

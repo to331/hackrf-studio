@@ -130,26 +130,15 @@ blocks:
 - name: samp_rate
   id: variable
   parameters:
-    comment: '11.8 MHz. Matching the TV signal
+    comment: 'The HackRF driver only takes
 
-      saves the PC a lot of work'
-    value: symbol_rate*sps
+      whole MHz. A channel is 6 MHz'
+    value: '12000000'
   states:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [768, 184]
-    state: enabled
-- name: sps
-  id: variable
-  parameters:
-    comment: Samples per symbol
-    value: '1.1'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [616, 184]
+    coordinate: [464, 184]
     state: enabled
 - name: symbol_rate
   id: variable
@@ -160,7 +149,7 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [464, 184]
+    coordinate: [616, 184]
     state: enabled
 - name: auto_level
   id: analog_agc_xx
@@ -271,7 +260,7 @@ blocks:
     dev_args: ''
     gain: if_gain
     maxoutbuf: '0'
-    minoutbuf: '0'
+    minoutbuf: '2097152'
     samp_rate: samp_rate
     type: fc32
     vga: bb_gain

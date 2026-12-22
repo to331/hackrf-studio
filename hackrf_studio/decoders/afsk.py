@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from ..dsp import Resampler
+from ..dsp import Resampler, dc_block
 from .common import ClockRecovery, lowpass
 
 
@@ -16,6 +16,9 @@ class AfskDemod:
         self.baud = baud
         self.fs = baud * spb
         top = max(mark, space) + baud
+        # an FM discriminator's output carries the carrier's frequency error as DC (a few
+        # kHz with a HackRF), which leaks into the tone correlators: block it
+        self.dcb = dc_block(fs_in, min(100.0, 0.1 * min(mark, space)))
         self.pre = lowpass(fs_in, min(top, 0.45 * self.fs), 63)
         self.res = Resampler(fs_in, self.fs)
         self.mark, self.space = mark, space
@@ -27,7 +30,7 @@ class AfskDemod:
         self.level = 0.0                # recent input power (for squelch)
 
     def soft(self, x: np.ndarray) -> np.ndarray:
-        y = self.res.process(self.pre.process(x))
+        y = self.res.process(self.pre.process(self.dcb.process(np.asarray(x, np.float64))))
         if y.size == 0:
             return y
         self.level = 0.9 * self.level + 0.1 * float(np.mean(y * y))

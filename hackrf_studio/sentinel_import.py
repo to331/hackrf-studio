@@ -321,11 +321,35 @@ def favorites_folder(path: str) -> str | None:
     if os.path.isfile(path):
         path = os.path.dirname(path)
     cands = [path, os.path.join(path, "favorites_lists")]
-    cands += glob.glob(os.path.join(path, "*", "favorites_lists"))
+    cands += glob.glob(os.path.join(glob.escape(path), "*", "favorites_lists"))
     for c in cands:
-        if os.path.isdir(c) and (os.path.isfile(os.path.join(c, "f_list.cfg")) or glob.glob(os.path.join(c, "*.hpd"))):
+        if os.path.isdir(c) and (os.path.isfile(os.path.join(c, "f_list.cfg")) or _hpd_files(c)):
             return os.path.normpath(c)
     return None
+
+
+def _hpd_files(folder: str) -> list[str]:
+    """The .hpd files in a folder (escaped: a user or folder name may contain [ or ])."""
+    return glob.glob(os.path.join(glob.escape(folder), "*.hpd"))
+
+
+def _scan_drives() -> list[str]:
+    """Drive roots worth looking at on Windows: local and removable ones only. A mapped network
+    drive that is offline can take many seconds to answer, and a CD drive may spin up."""
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        mask = k32.GetLogicalDrives()
+    except Exception:  # noqa: BLE001
+        return [f"{c}:\\" for c in string.ascii_uppercase[3:] if os.path.isdir(f"{c}:\\")]
+    out = []
+    for i, c in enumerate(string.ascii_uppercase):
+        if i < 3 or not mask & (1 << i):
+            continue
+        root = f"{c}:\\"
+        if k32.GetDriveTypeW(root) in (2, 3):       # DRIVE_REMOVABLE, DRIVE_FIXED
+            out.append(root)
+    return out
 
 
 def find_folders() -> list[str]:
@@ -336,14 +360,11 @@ def find_folders() -> list[str]:
     roots = [os.path.join(home, "Documents", "Uniden"), os.path.join(home, "OneDrive", "Documents", "Uniden")]
     for r in roots:
         for depth in ("*", os.path.join("*", "*"), os.path.join("*", "*", "*")):
-            for p in glob.glob(os.path.join(r, depth, "favorites_lists")):
+            for p in glob.glob(os.path.join(glob.escape(r), depth, "favorites_lists")):
                 if os.path.isdir(p):
                     found.append(os.path.normpath(p))
     if os.name == "nt":
-        for letter in string.ascii_uppercase[3:]:
-            root = f"{letter}:\\"
-            if not os.path.isdir(root):
-                continue
+        for root in _scan_drives():
             for p in glob.glob(os.path.join(root, "*", "favorites_lists")):
                 if os.path.isdir(p):
                     found.append(os.path.normpath(p))
@@ -364,7 +385,7 @@ def find_folders() -> list[str]:
 def stamps(folder: str) -> dict:
     """{file name: [mtime, size]} for f_list.cfg and the .hpd files: what re-sync compares."""
     out = {}
-    for p in [os.path.join(folder, "f_list.cfg")] + sorted(glob.glob(os.path.join(folder, "*.hpd"))):
+    for p in [os.path.join(folder, "f_list.cfg")] + sorted(_hpd_files(folder)):
         try:
             st = os.stat(p)
             out[os.path.basename(p)] = [round(st.st_mtime, 3), st.st_size]
@@ -381,7 +402,7 @@ def read_folder(folder: str) -> list[L.FavoritesList]:
         raise FileNotFoundError(f"{folder} is not a folder")
     cfg = os.path.join(folder, "f_list.cfg")
     entries = parse_flist(cfg) if os.path.isfile(cfg) else []
-    files = {os.path.basename(p).lower(): p for p in glob.glob(os.path.join(folder, "*.hpd"))}
+    files = {os.path.basename(p).lower(): p for p in _hpd_files(folder)}
     out, used = [], set()
     for e in entries:
         p = files.get(e["file"].lower())

@@ -85,6 +85,26 @@ def find_hackrf_sweep() -> str | None:
     return shutil.which(exe)
 
 
+def stop_process(p) -> None:
+    """Stop a running hackrf_sweep QProcess and free it.
+
+    On Windows QProcess.terminate() only posts WM_CLOSE, which a console program with no
+    window never sees, so waiting for it would freeze the window for seconds: kill it
+    straight away there (Windows frees the HackRF when the process ends)."""
+    try:
+        p.readyReadStandardOutput.disconnect()
+    except (RuntimeError, TypeError):
+        pass
+    if sys.platform == "win32":
+        p.kill()
+    else:
+        p.terminate()
+        if not p.waitForFinished(1500):
+            p.kill()
+    p.waitForFinished(2000)
+    p.deleteLater()
+
+
 def sweep_args(f_lo_mhz: int, f_hi_mhz: int, bin_hz: int, lna: int, vga: int, amp: bool,
                one_shot: bool) -> list[str]:
     """Command-line arguments for hackrf_sweep (never -p: no antenna power)."""
@@ -126,7 +146,7 @@ class SweepAccumulator:
         except ValueError:
             return False
         done = False
-        if self._last_low is not None and lo < self._last_low - 10e6:
+        if self._last_low is not None and lo <= self._last_low - 10e6:     # back to the start: a new sweep
             self.sweeps += 1
             done = True
         self._last_low = lo

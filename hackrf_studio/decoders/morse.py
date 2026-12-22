@@ -225,24 +225,3 @@ def decode_events(ev: list, dot: float = 15.0) -> tuple[str, float]:
     if sym:
         text += CODE.get(sym, "?" if len(sym) < 9 else "")
     return text.strip(), dot
-
-
-def keyed_tone(text: str, fs: float, wpm: float = 20.0, tone: float = 700.0) -> np.ndarray:
-    """Audio of `text` in Morse (for tests and the simulator)."""
-    dot = 1.2 / wpm
-    seq = []
-    for word in text.upper().split():
-        for ch in word:
-            for s in ENCODE.get(ch, ""):
-                seq.append((1, dot if s == "." else 3 * dot))
-                seq.append((0, dot))
-            seq.append((0, 2 * dot))
-        seq.append((0, 4 * dot))
-    out = []
-    ph = 0.0
-    for on, dur in seq:
-        n = int(fs * dur)
-        t = np.arange(n) / fs
-        out.append(np.sin(2 * math.pi * tone * t + ph) * on)
-        ph += 2 * math.pi * tone * n / fs
-    return np.concatenate(out) if out else np.zeros(0)

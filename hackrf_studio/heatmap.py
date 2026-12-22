@@ -7,7 +7,9 @@ fix; samples are averaged (in dB) per grid cell of `cell_m` metres. Pure logic, 
 """
 from __future__ import annotations
 
+import calendar
 import csv
+import io
 import json
 import math
 import time
@@ -127,18 +129,45 @@ class HeatLogger:
 
     @classmethod
     def load_csv(cls, path: str, cell_m: float = 15.0) -> "HeatLogger":
-        with open(path, newline="", encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
+        """Read a file save_csv wrote, also after Excel re-saved it (ANSI code page, semicolons,
+        decimal commas, its own date format). Rows that can't be read are skipped."""
+        with open(path, "rb") as f:
+            raw = f.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", errors="replace")
+        first = text.split("\n", 1)[0]
+        delim = ";" if first.count(";") > first.count(",") else "\t" if "\t" in first else ","
+        rows = [{(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
+                for r in csv.DictReader(io.StringIO(text, newline=""), delimiter=delim)]
         if not rows:
             raise ValueError("the file has no samples")
-        freq = float(rows[0].get("freq_mhz") or 0) * 1e6
-        bw = float(rows[0].get("bw_khz") or 0) * 1e3
+
+        def num(v) -> float:
+            return float(str(v).replace(",", "."))
+
+        def when(v) -> float | None:
+            for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                try:
+                    return float(calendar.timegm(time.strptime(v, fmt)))
+                except (TypeError, ValueError):
+                    continue
+            return None
+
+        try:
+            freq = num(rows[0].get("freq_mhz") or 0) * 1e6
+            bw = num(rows[0].get("bw_khz") or 0) * 1e3
+        except ValueError:
+            freq = bw = 0.0
         h = cls(freq, bw, cell_m)
         for r in rows:
             try:
-                t = time.mktime(time.strptime(r["time_utc"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+                lat, lon, lv = num(r["latitude"]), num(r["longitude"]), num(r["level_db"])
+                ab = num(r.get("above_noise_db") or 0)
             except (KeyError, ValueError):
-                t = None
-            h.add(float(r["latitude"]), float(r["longitude"]), float(r["level_db"]),
-                  float(r.get("above_noise_db") or 0), t)
+                continue
+            h.add(lat, lon, lv, ab, when(r.get("time_utc", "")))
+        if not h.samples:
+            raise ValueError("no rows with latitude, longitude and level_db")
         return h

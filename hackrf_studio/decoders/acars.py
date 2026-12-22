@@ -394,14 +394,35 @@ class Channelizer:
         h = signal.firwin(V + 1, self.CUTOFF, window=("kaiser", 7.0), fs=self.fs)
         Hf = sfft.fft(h, N)
         half = self.M // 2
-        rel = np.concatenate([np.arange(0, half), np.arange(-half, 0)])     # natural ifft order
-        self.H = (Hf[rel % N] / D).astype(np.complex64)
-        self.k = [int(round(o / self.fs * N)) for o in offsets]
-        self.idx = np.array([(k + rel) % N for k in self.k], np.int64)   # (C, M)
-        self.karr = np.array(self.k, np.int64) % N
+        self._rel = np.concatenate([np.arange(0, half), np.arange(-half, 0)])     # natural ifft order
+        self.H = (Hf[self._rel % N] / D).astype(np.complex64)
+        self.offsets = [float(o) for o in offsets]
+        self.shift_hz = 0.0
         self.frame = 0
+        self._ph0 = np.zeros(len(self.offsets))          # per-channel phase (units of 1/N cycle)
+        self._set_bins()
         self.buf = np.zeros(V, np.complex64)
         self.drop = V // D
+
+    def _set_bins(self) -> None:
+        N = self.N
+        self.k = [int(round((o + self.shift_hz) / self.fs * N)) for o in self.offsets]
+        self.idx = np.array([(k + self._rel) % N for k in self.k], np.int64)   # (C, M)
+        self.karr = np.array(self.k, np.int64) % N
+        self._g = None                                   # GPU copies are rebuilt
+
+    @property
+    def bin_hz(self) -> float:
+        return self.fs / self.N
+
+    def set_shift(self, hz: float) -> None:
+        """Take every channel from its offset + hz (a frequency correction for the radio's
+        crystal error), keeping each channel's phase continuous at the next frame."""
+        old = self.karr.astype(np.float64)
+        self.shift_hz = float(hz)
+        self._set_bins()
+        m = float(self.frame)
+        self._ph0 = (self._ph0 + (self.karr - old) * m * self.L) % self.N
 
     def reset(self) -> None:
         self.buf = np.zeros(self.V, np.complex64)
@@ -432,7 +453,7 @@ class Channelizer:
         # keep the carrier phase continuous from block to block: frame m started at
         # sample m*L, so its bins were mixed down with an extra exp(-2j*pi*k*m*L/N)
         m = self.frame + np.arange(nfr)
-        ph = (np.outer(m % self.N, self.karr) * self.L) % self.N           # (nfr, C)
+        ph = (np.outer(m % self.N, self.karr) * self.L - self._ph0) % self.N   # (nfr, C)
         Y *= np.exp(-2j * np.pi * ph / self.N).astype(np.complex64)[:, :, None]
         self.frame = int((self.frame + nfr) % self.N)
         y = sfft.ifft(Y, axis=2)[:, :, self.drop:]                # (nfr, C, L/D)
@@ -445,7 +466,8 @@ class Channelizer:
         g = getattr(self, "_g", None)
         if g is None:
             self._g = g = {"idx": accel.to_device(self.idx), "H": accel.to_device(self.H),
-                           "k": accel.to_device(self.karr.astype(np.float64))}
+                           "k": accel.to_device(self.karr.astype(np.float64)),
+                           "ph0": accel.to_device(self._ph0)}
         xd = accel.shared_upload(x) if isinstance(x, np.ndarray) else x
         buf = xp.concatenate([accel.to_device(self.buf).astype(xp.complex64, copy=False), xd])
         nfr = (buf.size - self.V) // self.L
@@ -459,7 +481,7 @@ class Channelizer:
         X = xp.fft.fft(fr, axis=1)
         Y = X[:, g["idx"]] * g["H"]                               # (nfr, C, M)
         m = (self.frame + xp.arange(nfr)) % self.N
-        ph = (xp.outer(m.astype(xp.float64), g["k"]) * self.L) % self.N
+        ph = (xp.outer(m.astype(xp.float64), g["k"]) * self.L - g["ph0"]) % self.N
         Y *= xp.exp(-2j * np.pi * ph / self.N).astype(xp.complex64)[:, :, None]
         y = xp.fft.ifft(Y, axis=2)[:, :, self.drop:]
         out = xp.ascontiguousarray(y.transpose(1, 0, 2).reshape(C, -1)).astype(xp.complex64, copy=False)

@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from .dronefinder import (FINDER_BANDS, SimFinderSweep, accumulator_for, analyze,
                           finder_args)
-from .survey import find_hackrf_sweep
+from .survey import find_hackrf_sweep, stop_process
 
 BIN_CHOICES = [("250 kHz", 250_000), ("500 kHz", 500_000), ("1 MHz", 1_000_000)]
 KIND_COLOR = {"analog": "#a5d6a7", "digital": "#90caf9", "control": "#ffcc80", "wifi": "#b39ddb", "other": ""}
@@ -36,8 +36,10 @@ class FinderView(QtWidgets.QWidget):
         self.rows: list[dict] = []
         self.tracking = False
         self._buf = b""
+        self._err = b""                            # the end of hackrf_sweep's messages, for errors
         self._dirty = False
         self._started = 0.0
+        self._retried = False
         self._keys: list[str] = []
 
         v = QtWidgets.QVBoxLayout(self)
@@ -238,7 +240,8 @@ class FinderView(QtWidgets.QWidget):
             self.rows = []
             self.table.setRowCount(0)
 
-    def start(self):
+    def start(self, retry: bool = False):
+        self._retried = retry
         keys = self.selected_bands()
         if not keys:
             QtWidgets.QMessageBox.information(self, "Signal finder", "Pick at least one band.")
@@ -253,7 +256,7 @@ class FinderView(QtWidgets.QWidget):
         self._keys = keys
         bin_hz = self.bin.currentData()
         self.acc = accumulator_for(keys, bin_hz)
-        self._buf = b""
+        self._buf = self._err = b""
         self.rows = []
         self.table.setRowCount(0)
         self._started = time.monotonic()
@@ -269,11 +272,13 @@ class FinderView(QtWidgets.QWidget):
                 return
             self.proc = QtCore.QProcess(self)
             self.proc.readyReadStandardOutput.connect(self._read)
+            self.proc.readyReadStandardError.connect(self._read_err)
             self.proc.finished.connect(self._finished)
             self.proc.start(exe, finder_args(keys, bin_hz, self.lna.value(), self.vga.value(), self.amp.isChecked()))
             if not self.proc.waitForStarted(3000):
                 QtWidgets.QMessageBox.warning(self, "Signal finder",
                                               f"Couldn't start hackrf_sweep:\n{self.proc.errorString()}")
+                self.proc.deleteLater()
                 self.proc = None
                 self._set_btn(False)
                 return
@@ -287,24 +292,35 @@ class FinderView(QtWidgets.QWidget):
         if self.proc is not None:
             p, self.proc = self.proc, None
             p.finished.disconnect(self._finished)
-            p.terminate()
-            if not p.waitForFinished(2000):
-                p.kill()
-                p.waitForFinished(1000)
+            stop_process(p)
         self.sim = None
         self._set_btn(False)
         if self.acc is not None and self.acc.sweeps:
             self.stat.setText(f"Stopped after {self.acc.sweeps} sweeps")
 
     def _finished(self, code, _status):
-        err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip() if self.proc else ""
+        if self.proc is not None:
+            self._read_err()
+            self.proc.deleteLater()
+        err = self._err.decode(errors="replace").strip()
         self.proc = None
         self.timer.stop()
+        if code != 0 and not self._retried and time.monotonic() - self._started < 3.0:
+            # Windows can take a moment to hand the HackRF over after the radio closed it:
+            # hackrf_sweep then fails at once ("busy" / not found). Try once more.
+            QtCore.QTimer.singleShot(1500, self, lambda: self.run_btn.isChecked() and not self.is_running()
+                                     and self.start(retry=True))
+            return
         self._set_btn(False)
         if code != 0:
             msg = "\n".join(err.splitlines()[-3:]) or f"exit code {code}"
             QtWidgets.QMessageBox.warning(self, "Signal finder stopped", f"hackrf_sweep stopped:\n{msg}\n\n"
                                           "Is the HackRF plugged in and not used by another program?")
+
+    def _read_err(self):
+        # hackrf_sweep reports progress on stderr every second: keep only the end of it
+        if self.proc is not None:
+            self._err = (self._err + bytes(self.proc.readAllStandardError()))[-2000:]
 
     def _read(self):
         if self.proc is None or self.acc is None:

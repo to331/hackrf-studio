@@ -175,7 +175,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.status(f"No audio output available ({self.audio.error}). Spectrum still works.", 0)
 
         # quiet update check at most once a day
-        last = float(self.settings.value("last_update_check", 0) or 0)
+        last = self._setting_num("last_update_check", 0.0, float)
         if time.time() - last > 20 * 3600:
             QtCore.QTimer.singleShot(4000, lambda: self.check_updates(quiet=True))
 
@@ -216,7 +216,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.start_btn.setCheckable(True)
         self.start_btn.toggled.connect(self.on_start_toggled)
         self.open_btn = QtWidgets.QPushButton("Open recording…")
-        self.open_btn.clicked.connect(self.on_open_file)
+        self.open_btn.clicked.connect(lambda: self.on_open_file())
         self.reset_btn = QtWidgets.QPushButton("⟲ Reset")
         self.reset_btn.setToolTip("Reset radio: closes and reopens the HackRF with the default gains\n"
                                   "(LNA 16, VGA 20, amp off) and picks up where it was\n"
@@ -456,13 +456,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_menu(self):
         mb = self.menuBar()
         m = mb.addMenu("&File")
-        m.addAction("Open recording…", self.on_open_file, QtGui.QKeySequence("Ctrl+O"))
+        m.addAction("Open recording…", lambda: self.on_open_file(), QtGui.QKeySequence("Ctrl+O"))
         m.addAction("Open recordings folder", lambda: QtGui.QDesktopServices.openUrl(
             QtCore.QUrl.fromLocalFile(self.dir_edit.text())))
         m.addSeparator()
         m.addAction("Quit", self.close, QtGui.QKeySequence("Ctrl+Q"))
         t = mb.addMenu("&Tools")
-        t.addAction("⟲ Reset radio", self.on_reset_radio, QtGui.QKeySequence("Ctrl+R"))
+        t.addAction("⟲ Reset radio", lambda: self.on_reset_radio(), QtGui.QKeySequence("Ctrl+R"))
         t.addSeparator()
         t.addAction("Import frequencies from Excel or CSV…", self.presets.import_dialog)
         t.addAction("Export My frequencies to Excel or CSV…", self.presets.export_dialog)
@@ -646,7 +646,6 @@ class MainWindow(QtWidgets.QMainWindow):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return sys.executable, ["-m", "hackrf_studio"] + sys.argv[1:], root
 
-    # ---- look: Skins (colours), Text (font, size), Style (layout) ------------------
     # ---- GNU Radio menu ------------------------------------------------------------------------
     def _fill_grc_menu(self):
         from . import grc
@@ -778,7 +777,15 @@ class MainWindow(QtWidgets.QMainWindow):
                         + ("".join(self._grc_out)[-2500:] or "(nothing)"))
                 else:
                     self.status(f"“{title}” finished. Press Start here to use the HackRF again.", 8000)
+            def failed(err, p=p, i=i):
+                if err != QtCore.QProcess.FailedToStart:
+                    return                              # crashes and exits arrive through finished
+                if p in self._grc_run:
+                    self._grc_run.remove(p)
+                QtWidgets.QMessageBox.warning(
+                    self, "GNU Radio", f"Couldn't start “{title}”:\n{cmds[i][0]}\n\n{p.errorString()}")
             p.finished.connect(done)
+            p.errorOccurred.connect(failed)
             self._grc_run.append(p)
             p.start(cmds[i][0], cmds[i][1:])
 
@@ -787,10 +794,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def stop_flowgraph(self):
         for p in list(getattr(self, "_grc_run", []) or []):
-            try:
-                p.finished.disconnect()
-            except (RuntimeError, TypeError):
-                pass
+            for sig in (p.finished, p.errorOccurred):
+                try:
+                    sig.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
             p.kill()
             p.waitForFinished(2000)
         self._grc_run = []
@@ -802,7 +810,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self, "Put back the original", f"Replace your edited copy with the original?\n\n{mine}") \
                 == QtWidgets.QMessageBox.Yes:
             import shutil
-            shutil.copy2(twin, mine)
+            try:
+                shutil.copy2(twin, mine)
+            except OSError as e:
+                QtWidgets.QMessageBox.warning(self, "Put back the original",
+                                              f"Couldn't replace your copy (is it open in GNU Radio?):\n{e}")
+                return
             self.status("Original flowgraph put back.", 6000)
 
     def _release_for_gnuradio(self):
@@ -822,6 +835,7 @@ class MainWindow(QtWidgets.QMainWindow):
         os.makedirs(grc.user_folder(), exist_ok=True)
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(grc.user_folder()))
 
+    # ---- look: Skins (colours), Text (font, size), Style (layout) ------------------
     def _build_look_menus(self, mb):
         self._look_groups = {}
 
@@ -950,6 +964,8 @@ class MainWindow(QtWidgets.QMainWindow):
         f = QtGui.QFont(self._base_font)
         fam = self.settings.value("text_font", "style")
         size = self._base_font.pointSizeF()
+        if size <= 0:                                  # a pixel-sized system font has no point size
+            size = 9.0
         if fam == "style":
             if st.font and st.font in QtGui.QFontDatabase.families():
                 f.setFamily(st.font)
@@ -1245,32 +1261,43 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(msg, ms)
 
     # ================================================================ settings
+    def _setting_num(self, key: str, default, kind=int):
+        """A number from the settings; the default if it's missing or unreadable (the Windows
+        registry hands values back as text, and an old or hand-edited one may not parse)."""
+        try:
+            return kind(float(self.settings.value(key, default)))
+        except (TypeError, ValueError):
+            return default
+
     def _load_settings(self):
         s = self.settings
         if s.value("geometry"):
             self.restoreGeometry(s.value("geometry"))
         if s.value("window_state"):
             self.restoreState(s.value("window_state"))
-        self.dir_edit.setText(s.value("rec_dir", os.path.join(os.path.expanduser("~"), "HackRF Recordings")))
+        self.dir_edit.setText(str(s.value("rec_dir", "") or "")
+                              or os.path.join(os.path.expanduser("~"), "HackRF Recordings"))
         radio = s.value("radio", "hackrf")
         if radio not in ("hackrf", "sim"):
             i = self.src_combo.findData(radio)
             if i >= 0:
                 self.src_combo.setCurrentIndex(i)
                 self.on_radio_changed()
+        last = self.rate_combo.count() - 1
         self.rate_combo.blockSignals(True)
-        self.rate_combo.setCurrentIndex(int(s.value("rate_idx", 3)))
+        self.rate_combo.setCurrentIndex(max(0, min(last, self._setting_num("rate_idx", 3))))
         self.rate_combo.blockSignals(False)
-        self.step_combo.setCurrentIndex(int(s.value("step_idx", 7)))
+        last = self.step_combo.count() - 1
+        self.step_combo.setCurrentIndex(max(0, min(last, self._setting_num("step_idx", 7))))
         self.freq_box.setSingleStep(self.step_combo.currentData() / 1e6)
-        self.mode_combo.setCurrentText(s.value("mode", "WFM"))
+        self.mode_combo.setCurrentText(str(s.value("mode", "WFM")))
         self.on_mode(self.mode_combo.currentText())
-        self.lna[1].setValue(int(s.value("lna", 16)) // 8)
-        self.vga[1].setValue(int(s.value("vga", 20)) // 2)
+        self.lna[1].setValue(self._setting_num("lna", 16) // 8)
+        self.vga[1].setValue(self._setting_num("vga", 20) // 2)
         self.auto_gain.setChecked(str(s.value("auto_gain", "true")).lower() == "true")
-        self.vol[1].setValue(int(s.value("vol", 50)))
+        self.vol[1].setValue(self._setting_num("vol", 50))
         self.freq_box.blockSignals(True)
-        self.freq_box.setValue(float(s.value("freq", 100.1e6)) / 1e6)
+        self.freq_box.setValue(self._setting_num("freq", 100.1e6, float) / 1e6)
         self.freq_box.blockSignals(False)
         self.engine.listen_freq = self.freq_box.value() * 1e6
         self._sync_view()
@@ -1384,8 +1411,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 new_center = hz - self._tune_offset()
                 self.engine.set_center_freq(new_center)
                 src.center_freq = new_center  # for immediate display; radio thread applies it
-        elif src is None:
-            pass
         self.engine.listen_freq = hz
         self._sync_view()
 
@@ -1775,7 +1800,9 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             QtWidgets.QApplication.beep()
             if getattr(self, "tray", None) is not None:
-                self.tray.showMessage("HackRF Studio", str(ev.get("text", "")))
+                if not self.tray.isVisible():          # Windows shows no balloon for a hidden tray icon
+                    self.tray.show()
+                self.tray.showMessage(edition.APP_NAME, str(ev.get("text", "")))
         except Exception:  # noqa: BLE001
             pass
 
@@ -2166,8 +2193,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.remote.start()
         except (OSError, TypeError, ValueError) as e:
             self.remote = None
-            self.remote_view.set_error(f"Could not open port {d.get('port')}: {e}")
-            self.remote_view.set_running(False, [])
+            host = d.get("host") or "0.0.0.0"
+            hint = ("another program (or another copy of HackRF Studio) may be using it: pick a different port"
+                    if host in ("0.0.0.0", "127.0.0.1") else
+                    f"this PC may not have the address {host} any more: set Listen on to All networks")
+            self.remote_view.set_error(f"Couldn't turn on remote access on port {d.get('port')}: {hint}.\n({e})")
             return
         self._remote_presets()
         self.audio.tap = lambda a, r: self.remote is not None and self.remote.push_audio(a, r)
@@ -2854,7 +2884,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.fpv_view.show_auto(self._fpv_auto.describe(), self._fpv_auto.hits)
         tool = e.tool
         if self._fpv_auto is not None:
-            pass
+            pass                                    # auto-scan drives the channel scan itself (above)
         elif isinstance(tool, ChannelPowerScan):
             if self._ticks % 5 == 0 or tool.done:
                 self.fpv_view.show_scan(tool.results(), tool.progress(), tool.done)
@@ -2981,11 +3011,9 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             p = near
         self.tabs.setCurrentWidget(self.view)
+        self.on_preset(p)
         if self.engine.source is None:
-            self.on_preset(p)
             self.start_btn.setChecked(True)
-        else:
-            self.on_preset(p)
 
     # ---- other radios ------------------------------------------------------------------
     def _radio_profile(self):
@@ -3101,8 +3129,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.status("Start the radio first")
                 self.rec_iq_btn.setChecked(False)
                 return
-            base = self._rec_base("iq")
-            self.engine.start_iq_recording(base, self.fmt_combo.currentData())
+            try:
+                base = self._rec_base("iq")
+                self.engine.start_iq_recording(base, self.fmt_combo.currentData())
+            except OSError as e:
+                self._rec_failed(self.rec_iq_btn, e)
+                return
             self.rec_iq_btn.setText("■ Stop IQ")
             self.status(f"Recording IQ to {base}.sigmf-data")
         else:
@@ -3115,13 +3147,25 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.status("Start the radio first")
                 self.rec_wav_btn.setChecked(False)
                 return
-            path = self._rec_base("audio") + ".wav"
-            self.engine.start_wav_recording(path)
+            try:
+                path = self._rec_base("audio") + ".wav"
+                self.engine.start_wav_recording(path)
+            except OSError as e:
+                self._rec_failed(self.rec_wav_btn, e)
+                return
             self.rec_wav_btn.setText("■ Stop audio")
             self.status(f"Recording audio to {path}")
         else:
             self.engine.stop_wav_recording()
             self.rec_wav_btn.setText("● Record audio")
+
+    def _rec_failed(self, btn, err: OSError):
+        btn.blockSignals(True)
+        btn.setChecked(False)
+        btn.blockSignals(False)
+        QtWidgets.QMessageBox.warning(
+            self, "Can't record", f"Couldn't create the recording in\n{self.dir_edit.text()}\n\n{err}\n\n"
+            "Pick another folder with the … button under Record.")
 
     def _stop_recordings(self):
         for b in (self.rec_iq_btn, self.rec_wav_btn):
@@ -3137,11 +3181,16 @@ class MainWindow(QtWidgets.QMainWindow):
         if not path:
             return
         self._stop_extra()
-        info = inspect_file(path)
-        if info is None:
-            info = self._ask_raw_params(path)
+        try:
+            info = inspect_file(path)
             if info is None:
-                return
+                info = self._ask_raw_params(path)
+                if info is None:
+                    return
+            size = os.path.getsize(info.data_path)
+        except (OSError, ValueError, SourceError) as e:
+            QtWidgets.QMessageBox.warning(self, "Open recording", f"Couldn't open that recording:\n{path}\n\n{e}")
+            return
         if self.start_btn.isChecked():
             self.start_btn.setChecked(False)
         self.file_info = info
@@ -3149,8 +3198,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.gain_group.setEnabled(False)
         self.src_combo.setEnabled(False)
         self.rate_combo.setEnabled(False)
-        size = os.path.getsize(info.data_path)
-        bps = {"ci8": 2, "ci16": 4, "cf32": 8}[info.dtype]
+        bps = {"ci8": 2, "ci16": 4, "cf32": 8}.get(info.dtype, 8)
         secs = size / bps / info.sample_rate
         self.file_lbl.setText(f"<b>{os.path.basename(info.data_path)}</b><br>"
                               f"{fmt_hz(info.center_freq)}, {info.sample_rate / 1e6:g} Msps, "
@@ -3484,6 +3532,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 def main():
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        try:                       # run from source: our own taskbar icon and grouping, not Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"HackRFStudio.{edition.SETTINGS_APP}")
+        except Exception:  # noqa: BLE001
+            pass
     QtWidgets.QApplication.setHighDpiScaleFactorRoundingPolicy(
         QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QtWidgets.QApplication(sys.argv)

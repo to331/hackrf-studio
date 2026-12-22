@@ -179,7 +179,7 @@ blocks:
   id: variable
   parameters:
     comment: Radio speed, samples/s
-    value: '2400000'
+    value: '6000000'
   states:
     bus_sink: false
     bus_source: false
@@ -285,7 +285,7 @@ blocks:
     alias: ''
     center_freq: lo_offset + fine_khz*1e3
     comment: Tune, filter and slow down
-    decim: '50'
+    decim: '125'
     maxoutbuf: '0'
     minoutbuf: '0'
     samp_rate: samp_rate
@@ -389,7 +389,7 @@ blocks:
     dev_args: ''
     gain: if_gain
     maxoutbuf: '0'
-    minoutbuf: '0'
+    minoutbuf: '1048576'
     samp_rate: samp_rate
     type: fc32
     vga: bb_gain

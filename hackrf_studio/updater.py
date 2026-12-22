@@ -83,6 +83,8 @@ def download(url: str, dest: str, progress=None, cancelled=lambda: False) -> Non
             done += len(chunk)
             if progress:
                 progress(done, total)
+    if total and done != total:
+        raise OSError(f"The download stopped early ({done:,} of {total:,} bytes). Please try again.")
 
 
 def prepare_update(zip_path: str) -> str:
@@ -101,17 +103,29 @@ def launch_installer_and_quit(new_dir: str) -> None:
     dst = app_dir()
     exe = os.path.join(dst, EXE_NAME)
     bat = os.path.join(os.path.dirname(new_dir), "apply_update.bat")
-    with open(bat, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
-        f.write(
-            "@echo off\r\n"
-            f"set PID={os.getpid()}\r\n"
-            ":wait\r\n"
-            'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n'
-            # /E copies everything (no deletes in the app folder); retries cover AV scanners
-            f'robocopy "{new_dir}" "{dst}" /E /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n'
-            f'start "" "{exe}"\r\n'
-        )
+    # The paths reach the script through the environment, not its text: cmd reads a .bat in the
+    # console code page, which can't spell every user name (accents, Cyrillic, Chinese...) in
+    # %TEMP%, while environment variables are Unicode. The script itself stays plain ASCII.
+    script = (
+        "@echo off\r\n"
+        ":wait\r\n"
+        # `timeout` refuses to run without a console; ping waits about a second anywhere
+        'tasklist /FI "PID eq %HRS_PID%" 2>nul | find "%HRS_PID%" >nul && (ping -n 2 127.0.0.1 >nul & goto wait)\r\n'
+        # /E copies everything (no deletes in the app folder); retries cover AV scanners
+        'robocopy "%HRS_NEW%" "%HRS_DST%" /E /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n'
+        # robocopy: 0-7 = copied, 8+ = failed (then the unpacked update is kept)
+        'set RC=%ERRORLEVEL%\r\n'
+        'start "" "%HRS_EXE%"\r\n'
+        # last: the unpacked update can be the folder this script is in
+        'if %RC% LSS 8 rmdir /S /Q "%HRS_NEW%"\r\n'
+    )
+    with open(bat, "w", encoding="ascii", newline="") as f:
+        f.write(script)
+    env = dict(os.environ, HRS_PID=str(os.getpid()), HRS_NEW=new_dir, HRS_DST=dst, HRS_EXE=exe,
+               # the restarted .exe must not inherit this process's PyInstaller state
+               PYINSTALLER_RESET_ENVIRONMENT="1")
     flags = 0
     if os.name == "nt":
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True)
+    subprocess.Popen(["cmd", "/c", bat], env=env, creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

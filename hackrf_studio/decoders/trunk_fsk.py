@@ -31,6 +31,7 @@ from scipy import signal
 
 from .acars import Channelizer as _AcarsChannelizer
 from .acars import plan_tuning as _acars_plan_tuning
+from .common import ChannelAfc
 from .rxqueue import QueuedReceiver
 
 DEFAULT_RATES = (2e6, 2.4e6, 4e6, 8e6, 10e6, 12.5e6, 16e6, 20e6)
@@ -408,6 +409,8 @@ class FskTrunkReceiver(QueuedReceiver):
         self.chz = make_channelizer(self.fs, [float(c.get("freq_offset", 0.0)) for c in channels],
                                     self.CUTOFF, self.TARGET)
         self.channels = [_Channel(self, self.chz.fs_out, dict(c), i) for i, c in enumerate(channels)]
+        # narrow channel filters: correct sooner, before the signal reaches the filter edge
+        self.afc = ChannelAfc(self.chz, [c.get("freq", 0.0) for c in channels], min(4000.0, 0.45 * self.CUTOFF))
         self._start_thread()
 
     def make_framer(self, ch: _Channel) -> Framer:       # pragma: no cover - abstract
@@ -418,6 +421,7 @@ class FskTrunkReceiver(QueuedReceiver):
         if y.shape[1]:
             for i, ch in enumerate(self.channels):
                 ch.feed(y[i], wall)
+            self.afc.feed(y, [i for i, ch in enumerate(self.channels) if ch.messages])
         self._collect()
 
     def _reset(self) -> None:
@@ -459,7 +463,8 @@ class FskTrunkReceiver(QueuedReceiver):
                   frames=sum(c["frames"] for c in chans),
                   check_failed=sum(c["check_failed"] for c in chans),
                   corrected=sum(c["corrected"] for c in chans),
-                  locked=any(c["locked"] for c in chans), channel_rate=self.chz.fs_out)
+                  locked=any(c["locked"] for c in chans), channel_rate=self.chz.fs_out,
+                  afc_hz=round(self.chz.shift_hz))
         return st
 
     # ---- auto-detection

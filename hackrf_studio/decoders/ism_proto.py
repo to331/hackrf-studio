@@ -139,10 +139,6 @@ def parity_bytes(data) -> int:
     return r
 
 
-def add_bytes(data) -> int:
-    return sum(data)
-
-
 def xor_bytes(data) -> int:
     r = 0
     for b in data:

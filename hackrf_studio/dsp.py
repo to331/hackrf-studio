@@ -450,10 +450,10 @@ _dwindows: dict[int, object] = {}
 _PSD_CHUNK = 1 << 23          # complex samples per GPU FFT batch (64 MB)
 
 
-def _psd_gpu(iq: np.ndarray, nfft: int, all_frames: bool = True) -> np.ndarray | None:
+def _psd_gpu(iq: np.ndarray, nfft: int) -> np.ndarray | None:
     xp = accel.xp()
     x = accel.shared_upload(iq)
-    hop = nfft // 2 if all_frames else max(nfft, (iq.size - nfft) // 15 or nfft)
+    hop = nfft // 2
     nfr = (x.size - nfft) // hop + 1
     if nfr < 1:
         return None

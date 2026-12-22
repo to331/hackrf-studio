@@ -46,27 +46,28 @@ class IQSource:
 # --------------------------------------------------------------------------
 # HackRF One through SoapySDR
 # --------------------------------------------------------------------------
-_SOAPY_LOG = {"installed": False, "overflow_marks": 0, "last": ""}
+_SOAPY_LOG = {"installed": False, "last": ""}   # "last": the latest warning or error
 
 
 def _install_soapy_log(S) -> None:
     """Route SoapySDR's log through us instead of printing to a console.
 
     The HackRF driver prints an "O" for every overflow (samples dropped because the
-    app didn't read fast enough); the engine counts those itself and the app shows a
-    hint, so they are not printed. Other messages go to stderr when there is one.
+    app didn't read fast enough); the source counts those itself (readStream reports
+    them) and the app shows a hint, so they are not printed. Warnings and errors go to
+    stderr when there is one (the windowed .exe has none) and are kept for error messages.
     """
     if _SOAPY_LOG["installed"]:
         return
     ssi = getattr(S, "SOAPY_SDR_SSI", 9)
+    warning = getattr(S, "SOAPY_SDR_WARNING", 4)
 
     def handler(level, message):
         try:
-            if level == ssi:
-                _SOAPY_LOG["overflow_marks"] += message.count("O")
+            if level == ssi or level > warning:
                 return
-            _SOAPY_LOG["last"] = str(message)
-            if level <= getattr(S, "SOAPY_SDR_WARNING", 4) and sys.stderr is not None:
+            _SOAPY_LOG["last"] = str(message).strip()
+            if sys.stderr is not None:
                 print(f"[SoapySDR] {message}", file=sys.stderr)
         except Exception:
             pass
@@ -86,6 +87,7 @@ class SoapySource(IQSource):
     # Driver-side buffering: 64 x 256 KB = 16 MB, about 0.4 s at 20 Msps (driver default:
     # 15 buffers, under 0.1 s), so a short hiccup on the PC doesn't drop samples.
     STREAM_BUFFERS = 64
+    restarts = 0     # in-place stream restarts after a stall (read())
 
     # HackRF gain stages as exposed by SoapyHackRF
     GAIN_RANGES = {"LNA": (0, 40, 8), "VGA": (0, 62, 2), "AMP": (0, 14, 14)}
@@ -120,45 +122,54 @@ class SoapySource(IQSource):
         except Exception as e:  # noqa: BLE001
             raise SourceError(f"Found a {self.profile.name} but couldn't open it ({e}). "
                               "Is another program using it?") from e
+        self.stream = None
+        try:
+            self._setup(sample_rate, center_freq)
+        except Exception as e:  # noqa: BLE001 - release the radio, or a retry finds it busy
+            self.close()
+            raise SourceError(f"The {self.profile.name} opened but couldn't be set up ({e}).") from e
+
+    def _setup(self, sample_rate, center_freq) -> None:
+        S = self._soapy
         self.sample_rate = float(sample_rate)
         self._gain_range = None
         if not self.profile.native_gains:
             try:
-                self.dev.setGainMode(SoapySDR.SOAPY_SDR_RX, 0, False)   # manual gain (AGC off)
+                self.dev.setGainMode(S.SOAPY_SDR_RX, 0, False)   # manual gain (AGC off)
             except Exception:  # noqa: BLE001
                 pass
             try:
-                r = self.dev.getGainRange(SoapySDR.SOAPY_SDR_RX, 0)
+                r = self.dev.getGainRange(S.SOAPY_SDR_RX, 0)
                 self._gain_range = (float(r.minimum()), float(r.maximum()))
             except Exception:  # noqa: BLE001
                 self._gain_range = (0.0, 40.0)
         self.center_freq = float(center_freq)
-        self.stream = None
         self.overflows = 0
         self.bb_override: float | None = None   # forced baseband filter (Hz), e.g. 20 MHz for Wi-Fi/FPV
         self._apply_rate()
-        self.dev.setFrequency(SoapySDR.SOAPY_SDR_RX, 0, self.center_freq)
+        self.dev.setFrequency(S.SOAPY_SDR_RX, 0, self.center_freq)
         self.gains = {"LNA": 16, "VGA": 20, "AMP": 0}
         for k, v in self.gains.items():
             self.set_gain(k, v)
         self._buf = np.zeros(1 << 18, np.complex64)
 
-    @staticmethod
-    def list_devices(driver: str = "hackrf") -> list[str]:
-        try:
-            import SoapySDR
-        except ImportError:
-            return []
-        out = []
-        for d in SoapySDR.Device.enumerate(f"driver={driver}"):
-            keys = list(d.keys())
-            out.append(str(d["serial"]) if "serial" in keys else "hackrf")
-        return out
-
     def _apply_rate(self):
         S = self._soapy
         self.dev.setSampleRate(S.SOAPY_SDR_RX, 0, self.sample_rate)
-        # Let the driver pick the matching baseband filter (~0.75 * rate)
+        # Some radios (RTL-SDR, Airspy, Pluto...) round the rate: demodulate at the one they really
+        # run at. Tiny differences are ignored so exact rates like 20e6 stay exact.
+        try:
+            actual = float(self.dev.getSampleRate(S.SOAPY_SDR_RX, 0))
+            if actual > 0 and abs(actual - self.sample_rate) > 1e-4 * self.sample_rate:
+                self.sample_rate = actual
+        except Exception:  # noqa: BLE001
+            pass
+        # libhackrf resets the baseband filter on every rate change, so set it again afterwards
+        self._apply_bandwidth()
+
+    def _apply_bandwidth(self):
+        """Analog baseband filter: the forced one, or the closest to 0.75 x the sample rate."""
+        S = self._soapy
         try:
             bw = self.dev.listBandwidths(S.SOAPY_SDR_RX, 0)
         except Exception:  # noqa: BLE001
@@ -173,14 +184,36 @@ class SoapySource(IQSource):
 
     def start(self):
         S = self._soapy
+        _SOAPY_LOG["last"] = ""
+        stream = None
+        if self.profile.driver == "hackrf":
+            try:
+                stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32, [0],
+                                              {"buffers": str(self.STREAM_BUFFERS)})
+            except Exception:  # noqa: BLE001 - an older SoapyHackRF: its default buffers
+                stream = None
+        if stream is None:
+            stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32)
         try:
-            if self.profile.driver != "hackrf":
-                raise ValueError
-            self.stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32, [0],
-                                               {"buffers": str(self.STREAM_BUFFERS)})
+            ret = self.dev.activateStream(stream)
+            if isinstance(ret, int) and ret < 0:
+                raise SourceError(f"couldn't start streaming ({self._err_text(ret)})")
         except Exception:
-            self.stream = self.dev.setupStream(S.SOAPY_SDR_RX, S.SOAPY_SDR_CF32)
-        self.dev.activateStream(self.stream)
+            try:
+                self.dev.closeStream(stream)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        self.stream = stream
+
+    def _err_text(self, code: int) -> str:
+        """SoapySDR error code in words, plus the driver's last log message if there is one."""
+        try:
+            text = f"{self._soapy.errToStr(code)} ({code})"
+        except Exception:  # noqa: BLE001
+            text = f"error {code}"
+        last = _SOAPY_LOG.get("last")
+        return f"{text}: {last}" if last else text
 
     def stop(self):
         if self.stream is not None:
@@ -232,7 +265,7 @@ class SoapySource(IQSource):
                         raise SourceError(f"The {self.name} stopped sending samples (timeout).")
                     # a USB hiccup: restart the stream once before giving up
                     restarted = True
-                    self.restarts = getattr(self, "restarts", 0) + 1
+                    self.restarts += 1
                     try:
                         self.stop()
                         self.start()
@@ -240,7 +273,8 @@ class SoapySource(IQSource):
                         raise SourceError(f"The {self.name} stopped sending samples and couldn't restart ({e}).")
                     deadline = time.monotonic() + 2.0
             else:
-                raise SourceError(f"readStream error {sr.ret}")
+                raise SourceError(f"The {self.name} stopped streaming: {self._err_text(sr.ret)}. "
+                                  "Was it unplugged?")
         return out
 
     def set_center_freq(self, hz: float) -> None:
@@ -269,7 +303,7 @@ class SoapySource(IQSource):
 
     def set_bandwidth(self, hz: float | None) -> None:
         self.bb_override = None if not hz else float(hz)
-        self._apply_rate()
+        self._apply_bandwidth()
 
     def set_gain(self, name: str, value: float) -> None:
         self.gains[name] = value
@@ -314,7 +348,9 @@ def inspect_file(path: str) -> FileInfo | None:
         with open(meta, "r", encoding="utf-8") as f:
             m = json.load(f)
         g = m.get("global", {})
-        dt = g.get("core:datatype", "cf32_le").split("_")[0]
+        dt = str(g.get("core:datatype", "cf32_le"))
+        if dt.endswith("_le"):
+            dt = dt[:-3]          # big-endian ("_be") stays as it is and is refused as unsupported
         cap = (m.get("captures") or [{}])[0]
         return FileInfo(base + ".sigmf-data", dt, float(g.get("core:sample_rate", 2e6)),
                         float(cap.get("core:frequency", 0.0)))
@@ -340,10 +376,16 @@ class FileSource(IQSource):
         self.sample_rate = info.sample_rate
         self.center_freq = info.center_freq
         np_type, _ = RAW_DTYPES[info.dtype]
-        self._raw = np.memmap(info.data_path, dtype=np_type, mode="r")
-        self.total = self._raw.size // 2
+        try:
+            size = os.path.getsize(info.data_path)
+        except OSError as e:
+            raise SourceError(f"Can't open the recording: {e}") from e
+        # whole samples only: a recording cut short (crash, full disk) can end mid-sample,
+        # and np.memmap refuses empty files
+        self.total = size // (2 * np.dtype(np_type).itemsize)
         if self.total == 0:
             raise SourceError("The file is empty.")
+        self._raw = np.memmap(info.data_path, dtype=np_type, mode="r", shape=(2 * self.total,))
         self.pos = 0
         self.paused = False
         self.speed = 1.0
@@ -366,6 +408,17 @@ class FileSource(IQSource):
 
     def start(self):
         self._t_next = time.monotonic()
+
+    def close(self):
+        """Unmap the file: Windows can't rename or delete a file that is still mapped."""
+        raw, self._raw = self._raw, None
+        mm = getattr(raw, "_mmap", None)
+        del raw
+        if mm is not None:
+            try:
+                mm.close()
+            except (BufferError, ValueError):
+                pass   # a view is still alive somewhere; it goes when that does
 
     def _convert(self, raw: np.ndarray) -> np.ndarray:
         f = raw.astype(np.float32)

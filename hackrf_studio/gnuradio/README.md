@@ -105,6 +105,10 @@ open "radioconda Prompt" from the Start menu and type `hackrf_info`. If that fin
 `01_start_here/spectrum_osmocom.grc`, which uses the other driver. If `hackrf_info` finds nothing, the USB driver is
 not set up: the radioconda page explains it under "HackRF" (https://github.com/radioconda/radioconda-installer).
 
+**"Unsupported sample rate".** Some versions of the HackRF driver only accept whole MHz. Every flowgraph here uses whole
+MHz, so this means you have the first version of this library, or samp_rate was changed. Use the newest zip, and only
+set samp_rate to whole MHz from 2 to 20.
+
 **A box is red, or GRC says a block is missing.** Three flowgraphs use add-ons that come with radioconda:
 `adsb_plane_tracker` (gr-adsb), `fm_radio_rds` (gr-rds) and `spectrum_osmocom` (gr-osmosdr). The others need only GNU Radio itself.
 
@@ -121,7 +125,9 @@ Lesson 8 shows why.
 ## How these were checked
 
 Every file was made and validated by GNU Radio 3.10.12 and compiled with `grcc`. The receivers and decoders were then
-run with made-up test signals in place of the HackRF. They have not been run on a real HackRF or on Windows yet, so the
-starting gains are sensible guesses. The TV receiver decoded a made-up TV channel with picture and sound, but VLC itself was not part of that test. `spectrum_osmocom` was compiled only.
+run with made-up test signals. Every flowgraph that uses the HackRF was also run through the real HackRF driver software,
+versions 0.3.5 and 0.3.6, connected to a pretend HackRF. The TV receiver decoded a made-up TV channel with picture and
+sound, but VLC itself was not part of that test. None of this is the same as a real HackRF on Windows, so the starting
+gains are sensible guesses.
 
 Listen responsibly: do not record or pass on private conversations. Radio rules vary by place.

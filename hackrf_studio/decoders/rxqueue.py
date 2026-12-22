@@ -1,8 +1,8 @@
 """Shared plumbing for the receivers that sit on engine.extra: process() on the
 radio thread only copies the block onto a queue and a worker thread does the
-work (or, with threaded=False, the work happens inside process()).  Used by the
-railroad receivers (eot, railroad, activity); the older receivers (ism, acars)
-carry their own copy of the same pattern."""
+work (or, with threaded=False, the work happens inside process()).  Used by eot,
+activity, meters, trunk_fsk and railroad; the older receivers (ism, acars, lora,
+sonde, lrpt, p25, p25_voice, dmr) carry their own copy of the same pattern."""
 from __future__ import annotations
 
 import threading

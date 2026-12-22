@@ -334,11 +334,16 @@ class DefectDetectorRecorder(QueuedReceiver):
               "snr_db": round(10 * math.log10((r.peak + 1e-20) / floor), 1) if floor else None, "path": path}
         try:
             _write_wav(path, audio, self.audio_rate)
-            self._append_log(ev)
         except OSError as e:
             self.counts["write_errors"] += 1
             self.last_error = str(e)
             return
+        try:
+            self._append_log(ev)
+        except OSError as e:
+            # e.g. the log is open in Excel, which locks it on Windows: the clip itself is saved
+            self.counts["write_errors"] += 1
+            self.last_error = f"Couldn't add the clip to {LOG_NAME} (is it open in another program?): {e}"
         self.counts["clips"] += 1
         self._emit([ev])
 
