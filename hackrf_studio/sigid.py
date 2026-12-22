@@ -295,11 +295,15 @@ def _nearby_presets(presets: list, hz: float, bw: float) -> list:
 # the identifier
 # ---------------------------------------------------------------------------
 def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, search_hz: float | None = None,
-             presets: list | None = None, max_samples: int = 1 << 21) -> dict:
+             presets: list | None = None, max_samples: int = 1 << 21, notch_hz: float | None = None,
+             overloaded: bool = False) -> dict:
     """Measure and classify the signal near `freq` (absolute Hz; None = the strongest
     signal in the snippet).  iq: complex samples at `fs`, tuned to `center`.
     search_hz: how far from `freq` the signal may be (default: 5 % of fs, at least 50 kHz).
-    presets: catalog.Preset list to cross-check (None = the built-in list, [] = none)."""
+    presets: catalog.Preset list to cross-check (None = the built-in list, [] = none).
+    notch_hz: the receiver's own centre (absolute Hz): its DC spike is never taken for a signal
+    unless the asked-for frequency is right on it.  overloaded: the receiver reported clipping
+    (the guesses are marked less sure and the note says to lower the gain)."""
     x = np.asarray(iq, np.complex64)[:max_samples]
     fs = float(fs)
     res = {"freq": float(freq if freq is not None else center), "center": float(center), "fs": fs,
@@ -328,8 +332,34 @@ def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, sear
         res["notes"].append("frequency outside the snippet")
         return res
     sm = np.convolve(p, np.ones(5) / 5, mode="same")
+    if notch_hz is not None:
+        # the HackRF's own LO leak at its centre: a narrow spike that is not a signal
+        off = float(notch_hz) - center
+        dc = np.abs(f - off) <= max(3 * df, 4e3)
+        if dc.any() and not (freq is not None and abs(want - off) <= max(3 * df, 4e3)):
+            fill = float(np.median(sm[usable & ~dc])) if np.any(usable & ~dc) else floor
+            p = p.copy()
+            p[dc] = min(fill, floor * 1.5)
+            sm = np.convolve(p, np.ones(5) / 5, mode="same")
+            win = win & ~dc
+            if not win.any():
+                res["notes"].append("only the receiver's own centre spike is there")
+                return res
     idx = np.flatnonzero(win)
     k0 = int(idx[np.argmax(sm[idx])])
+    if freq is not None:
+        # prefer the signal that covers the tuned frequency over a stronger neighbour
+        kw = int(np.argmin(np.abs(f - want)))
+        if usable[kw] and _db(sm[kw] / floor) >= 6.0:
+            a_, b_ = kw, kw
+            while a_ > 0 and win[a_ - 1] and _db(sm[a_ - 1] / floor) >= 6.0:
+                a_ -= 1
+            while b_ < sm.size - 1 and win[b_ + 1] and _db(sm[b_ + 1] / floor) >= 6.0:
+                b_ += 1
+            k0 = int(a_ + np.argmax(sm[a_:b_ + 1]))
+        elif abs(f[k0] - want) > max(2 * df, 2e3):
+            res["notes"].append(f"nothing right on the tuned frequency: this is the strongest signal nearby, "
+                                f"{(f[k0] - want) / 1e3:+.1f} kHz away")
     peak = float(sm[k0])
     snr_peak = _db(peak / floor)
     if snr_peak < 6.0:
@@ -384,7 +414,7 @@ def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, sear
     w = hi_i - lo_i
     core = p[lo_i + int(0.2 * w): hi_i - int(0.2 * w)] if w >= 10 else p[lo_i:hi_i]
     flat_db = float(np.std(10 * np.log10(core + 1e-30))) if core.size >= 3 else 99.0
-    narrow_bins = w <= 4 or bw99 <= 4 * df
+    narrow_bins = w <= 4 or bw99 <= 8 * df          # Blackman-Harris main lobe is ~8 bins wide
 
     # ---- 2. channel: shift to 0 Hz, brick-wall filter, decimate -----------------------------
     half_bw = max(3 * df, 0.6 * bw99)
@@ -606,6 +636,19 @@ def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, sear
     near = _nearby_presets(presets, hz, bw99) if hz > 0 else []
     res["presets"] = [p.name for p in near]
     res["candidates"] = _rank(res, near, sc)
+    # real-world caveats: weak or clipped signals make every measurement shakier
+    scale = 1.0
+    if res["snr_db"] < 12:
+        res["notes"].append(f"weak signal ({res['snr_db']:.0f} dB above the noise): the guesses are less sure; "
+                            "a better antenna or more gain helps")
+        scale *= 0.8
+    if overloaded:
+        res["notes"].append("the receiver was overloaded (clipping): lower the gain, then identify again; "
+                            "overload adds false signals and smears the real ones")
+        scale *= 0.75
+    if scale < 1.0:
+        for c in res["candidates"]:
+            c["confidence"] = round(max(0.02, c["confidence"] * scale), 2)
     return res
 
 
