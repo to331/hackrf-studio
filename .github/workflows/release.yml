@@ -47,6 +47,7 @@ jobs:
           python tests/test_meters.py
           python tests/test_hotspots.py
           python tests/test_autotune.py
+          python tests/test_lockout.py
           python tests/test_tv.py
           python tests/test_sigid_real.py
           python tests/test_soapy_recover.py
@@ -61,7 +62,9 @@ jobs:
           python tests/test_trunk_digital.py
           python tests/test_imbe.py
           python tests/test_scanner.py
+          python tests/test_displays.py
           python tests/test_gpu.py
+          python tests/test_gpu_controls.py
 
       - name: Check tag matches app version
         if: github.event_name == 'release'
@@ -121,7 +124,9 @@ jobs:
         run: |
           python tests/test_core.py
           python tests/test_gpu.py
+          python tests/test_gpu_controls.py
           python -c "import cupy; print('CuPy', cupy.__version__)"
+          python -c "import pynvml, psutil; print('NVML and psutil bundled')"
 
       - name: Check tag matches app version
         if: github.event_name == 'release'

@@ -8,3 +8,4 @@ sounddevice>=0.4.6
 openpyxl
 sgp4>=2.22
 pyserial>=3.5
+psutil

@@ -65,6 +65,7 @@ if GPU:
         binaries += b
         gpu_hidden += h
     gpu_hidden += ["graphlib"]          # stdlib module CuPy imports lazily
+    gpu_hidden += ["pynvml"]            # nvidia-ml-py: the status bar's GPU load monitor (optional)
     # CUDA runtime, cuFFT, NVRTC (+ nvJitLink) DLLs into cuda/bin, their headers into cuda/include
     # (CuPy compiles its GPU kernels at run time and needs the headers for that).
     cuda_pkgs = ("cuda-nvrtc", "libcufft", "cuda-cudart", "libnvjitlink", "cuda-cudart-dev", "cuda-crt-dev",
@@ -120,7 +121,8 @@ a = Analysis(
                    "hackrf_studio.decoders.imbe", "hackrf_studio.decoders.imbe_tables",
                    "hackrf_studio.decoders.p25_voice", "hackrf_studio.scanlib", "hackrf_studio.sentinel_import",
                    "hackrf_studio.trunkscan", "hackrf_studio.trunkscan_view", "hackrf_studio.accel",
-                   "hackrf_studio.edition", "hackrf_studio.decoders.meters", "hackrf_studio.meters_view"] + gpu_hidden,
+                   "hackrf_studio.edition", "hackrf_studio.decoders.meters", "hackrf_studio.meters_view",
+                   "hackrf_studio.sysmon", "hackrf_studio.monitor_view", "psutil"] + gpu_hidden,
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )

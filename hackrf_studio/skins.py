@@ -120,6 +120,9 @@ def apply_spectrum(view, skin: Skin) -> None:
     c = pg.mkColor(skin.tune)
     view.wf_line.setPen(pg.mkPen((c.red(), c.green(), c.blue(), 140), width=1, style=QtCore.Qt.DashLine))
     view.img.setColorMap(colormap(skin))
+    hook = getattr(view, "apply_skin", None)     # the user's own display colours win (views.py)
+    if hook is not None:
+        hook(skin)
 
 
 def _luminance(col) -> float:

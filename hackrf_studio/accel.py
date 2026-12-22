@@ -102,6 +102,7 @@ def info() -> GpuInfo:
             if _info.ok and not _info.fake:
                 import cupy as cp
                 _xp = cp
+                _apply_memory_limit()
         return _info
 
 
@@ -127,9 +128,10 @@ def xp():
 
 def use_fake_gpu(on: bool = True) -> None:
     """Tests: pretend numpy is the GPU, so every GPU code path runs here."""
-    global _info, _xp, _enabled
+    global _info, _xp, _enabled, _manual
     with _lock:
         _decisions.clear()
+        _manual = Manual()
         _tuning_done.clear()
         _enabled = True
         if on:
@@ -207,13 +209,204 @@ def key(op: str, fs: float, extra="") -> str:
 
 
 def use_gpu(op: str, k: str) -> bool:
-    """Should this job run on the GPU now? False until the tuner has measured it."""
+    """Should this job run on the GPU now? The user's choice for the job (Tools > GPU
+    acceleration) wins; on Auto it's the tuner's measurement, weighed by the balance setting.
+    False until the tuner has measured it, unless the user put the job on the GPU."""
+    return where(op, k)[0]
+
+
+def where(op: str, k: str) -> tuple[bool, str]:
+    """(runs on the GPU, why) for a job, for use_gpu() and the GPU dialog.
+    Called from the radio thread every block, so it only reads: the manual settings are
+    replaced as a whole (never changed in place) and the tuner's table is read by single
+    dict lookups or a snapshot."""
     if not enabled():
-        return False
+        return False, "GPU off"
+    m = _manual                                  # one read: a consistent snapshot
     d = _decisions.get(k)
     if d is None:
         d = _nearest(op, k)
-    return bool(d and d.get("gpu") and d.get("ok", True))
+    choice = m.overrides.get(k) or m.overrides.get(op) or "auto"
+    if choice == "cpu":
+        return False, "set to processor"
+    if choice == "gpu":
+        if d is not None and (d.get("error") or not d.get("ok", True)):
+            # a job that crashed or gave a wrong answer on the card stays on the processor
+            return False, "set to GPU, but it failed the GPU check"
+        return True, "set to GPU"
+    if d is None:
+        return False, "not measured yet"
+    if d.get("error"):
+        return False, "GPU failed"
+    if not d.get("ok", True):
+        return False, "GPU result didn't match"
+    return _auto_gpu(d, m.balance), "automatic"
+
+
+def _auto_gpu(d: dict, balance: int) -> bool:
+    """The tuner's pick for a measured job, at the given balance (see BALANCE). At the default
+    balance that's the tuner's own verdict; otherwise it's weighed again from its timings."""
+    balance = _clamp_balance(balance)
+    if balance == DEFAULT_BALANCE:
+        return bool(d.get("gpu"))
+    try:
+        cpu_ms, gpu_ms = float(d["cpu_ms"]), float(d["gpu_ms"])
+    except (KeyError, TypeError, ValueError):
+        return bool(d.get("gpu"))
+    return gpu_ms < BALANCE[balance][1] * cpu_ms
+
+
+# --------------------------------------------------------------------------
+# Manual controls (Tools > GPU acceleration): per-task choice, balance, memory cap
+# --------------------------------------------------------------------------
+# The jobs the user can steer, by op (every size and sample rate of that job)
+TASKS = {"psd": "Waterfall FFT", "demod": "Listening filter",
+         "chz": "Multi-channel filter bank (trunking, ACARS, railroad...)", "fpv": "FPV video"}
+CHOICES = ("auto", "cpu", "gpu")
+# How strongly to favour the card: a measured job goes to the GPU when
+# GPU time < factor x processor time. "Balanced" is the tuner's own rule.
+BALANCE = (("Processor first: GPU only when it's twice as fast", 0.5),
+           ("Lean to the processor", 0.7),
+           ("Balanced (automatic)", 0.85),
+           ("Lean to the GPU: frees the processor even if the GPU is a bit slower", 1.15),
+           ("GPU first: everything the GPU can do, even if it's slower", 1.6))
+DEFAULT_BALANCE = 2
+
+
+@dataclass(frozen=True)
+class Manual:
+    overrides: dict = field(default_factory=dict)   # op or full key -> "cpu" / "gpu"
+    balance: int = DEFAULT_BALANCE
+    mem_limit_pct: int = 0                          # 0 = no cap on CuPy's memory pool
+
+
+_manual = Manual()
+
+
+def _clamp_balance(b) -> int:
+    try:
+        return max(0, min(len(BALANCE) - 1, int(b)))
+    except (TypeError, ValueError):
+        return DEFAULT_BALANCE
+
+
+def manual() -> Manual:
+    return _manual
+
+
+def override(op_or_key: str) -> str:
+    return _manual.overrides.get(op_or_key, "auto")
+
+
+def set_override(op_or_key: str, choice: str) -> None:
+    """Force a job onto the processor ("cpu") or the GPU ("gpu"), or give it back to the
+    tuner ("auto"). An op ("psd") covers every size of it; a full key only that one."""
+    global _manual
+    choice = choice if choice in CHOICES else "auto"
+    with _lock:
+        o = dict(_manual.overrides)
+        if choice == "auto":
+            o.pop(op_or_key, None)
+        else:
+            o[op_or_key] = choice
+        _manual = Manual(o, _manual.balance, _manual.mem_limit_pct)
+    _notify()
+
+
+def balance() -> int:
+    return _manual.balance
+
+
+def set_balance(level: int) -> None:
+    global _manual
+    with _lock:
+        _manual = Manual(_manual.overrides, _clamp_balance(level), _manual.mem_limit_pct)
+    _notify()
+
+
+def memory_limit_pct() -> int:
+    return _manual.mem_limit_pct
+
+
+def set_memory_limit(pct: int) -> None:
+    """Cap the GPU memory this app keeps (CuPy's pool) at pct % of the card; 0 = no cap.
+    A job that needs more than the cap fails on the GPU and is run on the processor."""
+    global _manual
+    try:
+        pct = max(0, min(100, int(pct)))
+    except (TypeError, ValueError):
+        pct = 0
+    with _lock:
+        _manual = Manual(_manual.overrides, _manual.balance, pct)
+    _apply_memory_limit()
+    _notify()
+
+
+def _apply_memory_limit() -> None:
+    x = _xp
+    if x is None or x is np:
+        return
+    try:
+        pool = x.get_default_memory_pool()
+        pct = _manual.mem_limit_pct
+        pool.set_limit(fraction=pct / 100.0) if pct else pool.set_limit(size=0)
+    except Exception:  # noqa: BLE001 - an old CuPy without limits
+        pass
+
+
+def reset_manual() -> None:
+    """Back to automatic: no per-job choices, balanced, no memory cap."""
+    global _manual
+    with _lock:
+        _manual = Manual()
+    _apply_memory_limit()
+    _notify()
+
+
+def manual_state() -> dict:
+    """The manual settings as plain data (saved by the app as JSON)."""
+    m = _manual
+    return {"overrides": dict(m.overrides), "balance": m.balance, "mem_limit_pct": m.mem_limit_pct}
+
+
+def load_manual_state(d) -> None:
+    """Restore manual_state() output; anything unreadable is ignored."""
+    global _manual
+    if isinstance(d, str):
+        try:
+            d = json.loads(d) if d else {}
+        except ValueError:
+            d = {}
+    if not isinstance(d, dict):
+        d = {}
+    o = d.get("overrides") if isinstance(d.get("overrides"), dict) else {}
+    o = {str(k): v for k, v in o.items() if v in ("cpu", "gpu")}
+    try:
+        pct = max(0, min(100, int(d.get("mem_limit_pct", 0))))
+    except (TypeError, ValueError):
+        pct = 0
+    with _lock:
+        _manual = Manual(o, _clamp_balance(d.get("balance", DEFAULT_BALANCE)), pct)
+    _apply_memory_limit()
+    _notify()
+
+
+def gpu_job_count() -> tuple[int, int]:
+    """(jobs that run on the GPU now, jobs measured), with the manual settings applied."""
+    d = decisions()
+    return sum(1 for k in d if where(k.split("|")[0], k)[0]), len(d)
+
+
+def memory_in_use() -> tuple[int, int]:
+    """(bytes this app holds on the card, bytes its pool has reserved); (0, 0) without a GPU."""
+    x = _xp
+    if x is None or x is np:
+        return 0, 0
+    try:
+        pool = x.get_default_memory_pool()
+        return int(pool.used_bytes()), int(pool.total_bytes())
+    except Exception:  # noqa: BLE001
+        return 0, 0
 
 
 def _nearest(op: str, k: str):
@@ -468,8 +661,17 @@ def summary() -> str:
     i = info()
     if not i.ok:
         return f"Processor only: {i.reason}" if i.reason else "Processor only"
-    n_gpu = sum(1 for d in list(_decisions.values()) if d.get("gpu"))
+    n_gpu, n = gpu_job_count()
     state = "on" if enabled() else "off"
-    tuned = (f", {n_gpu} of {len(_decisions)} jobs faster on it" if _decisions else
+    tuned = (f", {n_gpu} of {n} jobs on it" if n else
              (", measuring..." if not tuning_done() else ""))
-    return f"GPU {state}: {i.name}{tuned}"
+    m = _manual
+    extra = []
+    if m.overrides:
+        extra.append(", ".join(f"{TASKS.get(k, k).split(' (')[0]}: {'GPU' if v == 'gpu' else 'processor'}"
+                               for k, v in m.overrides.items()))
+    if m.balance != DEFAULT_BALANCE:
+        extra.append(BALANCE[m.balance][0].split(":")[0])
+    if m.mem_limit_pct:
+        extra.append(f"memory cap {m.mem_limit_pct}%")
+    return f"GPU {state}: {i.name}{tuned}" + (f" ({'; '.join(extra)})" if extra else "")

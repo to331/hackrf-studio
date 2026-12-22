@@ -134,6 +134,13 @@ class RadioEngine:
             self._retune_demod()
         self.call(f)
 
+    def set_ppm(self, ppm: float):
+        """Frequency correction (ppm) for the open radio; new radios get SoapySource.ppm_default."""
+        def f():
+            self.source.set_ppm(ppm)
+            self._retune_demod()
+        self.call(f)
+
     def set_sample_rate(self, sps: float):
         def f():
             self.source.set_sample_rate(sps)

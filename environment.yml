@@ -19,6 +19,7 @@ dependencies:
   - soapysdr-module-plutosdr
   - soapysdr-module-bladerf
   - openpyxl                 # Excel import/export of the frequency list
+  - psutil                   # processor load on the status bar (optional: os.times() without it)
   - pip
   - pip:
       - PySide6>=6.6         # Qt GUI, includes Qt WebEngine for the aircraft map

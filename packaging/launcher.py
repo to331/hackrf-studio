@@ -269,6 +269,17 @@ def _self_test(out_path: str) -> int:
             accel.use_fake_gpu(False)
     check("GPU code paths", gpu_paths)
 
+    def monitors_and_shortcuts():
+        # status-bar load monitors and the desktop-icon script (nothing is created here)
+        from hackrf_studio import edition, sysmon
+        m = sysmon.CpuMonitor()
+        m.sample()
+        script = edition.shortcut_script(desktop=True)
+        if "GetFolderPath('Desktop')" not in script or edition.APP_NAME + ".lnk" not in script:
+            raise RuntimeError("bad shortcut script")
+        return f"CPU monitor via {m.source}, shortcuts for {edition.APP_NAME}"
+    check("status-bar monitors, desktop icon", monitors_and_shortcuts)
+
     if _is_gpu_edition():
         def cuda_bundle():
             base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))

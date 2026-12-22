@@ -1,24 +1,37 @@
 @echo off
-REM One-time setup: creates (or updates) the "hackrf-studio" conda environment.
+REM One-time setup: creates (or updates) the "hackrf-studio" conda environment,
+REM then offers a desktop icon (a Start menu entry is always added).
 REM Run this from the Miniforge Prompt, or double-click it after installing Miniforge.
+REM   setup_windows.bat --gpu   sets up HackRF Studio GPU instead (environment-gpu.yml).
 setlocal
 cd /d "%~dp0"
+set "HRS_ENV=hackrf-studio"
+set "HRS_YML=environment.yml"
+set "HRS_NAME=HackRF Studio"
+set "HRS_ARG="
+if /i "%~1"=="--gpu" ( set "HRS_ENV=hackrf-studio-gpu" & set "HRS_YML=environment-gpu.yml" & set "HRS_NAME=HackRF Studio GPU" & set "HRS_ARG=--gpu" & set "HACKRF_STUDIO_EDITION=gpu" )
 call :find_conda || goto :noconda
-call "%CONDA_BAT%" env list | findstr /b /c:"hackrf-studio " >nul
+call "%CONDA_BAT%" env list | findstr /b /c:"%HRS_ENV% " >nul
 if %errorlevel%==0 (
-    echo Updating existing hackrf-studio environment...
-    call "%CONDA_BAT%" env update -n hackrf-studio -f environment.yml --prune
+    echo Updating existing %HRS_ENV% environment...
+    call "%CONDA_BAT%" env update -n %HRS_ENV% -f %HRS_YML% --prune
 ) else (
-    echo Creating hackrf-studio environment. This downloads ~500 MB and takes a few minutes...
-    call "%CONDA_BAT%" env create -f environment.yml
+    echo Creating %HRS_ENV% environment. This downloads ~500 MB and takes a few minutes...
+    call "%CONDA_BAT%" env create -f %HRS_YML%
 )
 if errorlevel 1 ( echo. & echo Setup failed. See the messages above. & pause & exit /b 1 )
-call "%CONDA_BAT%" run -n hackrf-studio python tools\fix_qt_dll_conflict.py
+call "%CONDA_BAT%" run -n %HRS_ENV% python tools\fix_qt_dll_conflict.py
 echo.
 echo Checking for a HackRF...
-call "%CONDA_BAT%" run -n hackrf-studio hackrf_info
+call "%CONDA_BAT%" run -n %HRS_ENV% hackrf_info
 echo.
-echo Setup finished. Double-click run_windows.bat to start HackRF Studio.
+REM Desktop icon: asked here once; the app then doesn't ask again (Tools ^> Create desktop icon later).
+choice /C YN /M "Create a desktop icon for %HRS_NAME%"
+if errorlevel 2 ( set "HRS_DESK=--no-desktop" ) else ( set "HRS_DESK=--desktop" )
+call "%CONDA_BAT%" run -n %HRS_ENV% python -m hackrf_studio.edition --shortcuts %HRS_DESK%
+echo.
+echo Setup finished. Start %HRS_NAME% from the Start menu (or the desktop icon),
+echo or double-click run_windows.bat %HRS_ARG%
 pause
 exit /b 0
 

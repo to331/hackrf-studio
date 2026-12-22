@@ -17,7 +17,8 @@ from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
 from .audio import AudioOutput
-from . import accel, edition, skins, styles
+from . import accel, edition, skins, styles, sysmon
+from .monitor_view import LoadMeter
 from .catalog import TAB_MODES, find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
 from .decoders.hub import auto_decoders
@@ -184,8 +185,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 and self.settings.value("window_state") is None):
             self.apply_style_layout()
         self.apply_look()
-        if edition.IS_GPU and updater.is_frozen() and not self.settings.value("gpu_shortcuts_asked", False, type=bool):
+        if edition.should_offer_shortcuts(self.settings):
             QtCore.QTimer.singleShot(1500, self._offer_shortcuts)
+        from . import display_panel                       # something to see: FM radio if a HackRF is there
+        QtCore.QTimer.singleShot(600, lambda: display_panel.maybe_start_fm(self))
 
     # ================================================================ UI build
     def _build_controls(self):
@@ -211,6 +214,26 @@ class MainWindow(QtWidgets.QMainWindow):
                                    "8-10 Msps is a good default for HackRF.")
         self.rate_combo.currentIndexChanged.connect(self.on_rate)
         f.addRow("Sample rate", self.rate_combo)
+        self.ppm_spin = QtWidgets.QDoubleSpinBox()
+        self.ppm_spin.setRange(-100.0, 100.0)
+        self.ppm_spin.setDecimals(1)
+        self.ppm_spin.setSingleStep(0.1)
+        self.ppm_spin.setSuffix(" ppm")
+        self.ppm_spin.setToolTip(
+            "Frequency correction for the radio's clock (crystal), in parts per million.\n"
+            "A HackRF is often 5-20 ppm off: at 450 MHz, 10 ppm is 4.5 kHz, enough for\n"
+            "narrow signals and decoders to miss. Tune to a station whose frequency you know:\n"
+            "if it shows up too low, raise this; too high, lower it (same sign as SDR#, gqrx, rtl_sdr).\n"
+            "Frequencies on screen stay the true ones. Saved; applies to every radio.")
+        self.ppm_spin.setValue(self._setting_num("ppm", 0.0, float))
+        SoapySource.ppm_default = self.ppm_spin.value()
+
+        def ppm_changed(x):
+            SoapySource.ppm_default = float(x)
+            self.settings.setValue("ppm", float(x))
+            self.engine.set_ppm(float(x))
+        self.ppm_spin.valueChanged.connect(ppm_changed)
+        f.addRow("Frequency correction", self.ppm_spin)
         row = QtWidgets.QHBoxLayout()
         self.start_btn = QtWidgets.QPushButton("▶ Start")
         self.start_btn.setCheckable(True)
@@ -248,6 +271,27 @@ class MainWindow(QtWidgets.QMainWindow):
         at.addWidget(self.snap_btn)
         at.addWidget(self.strong_btn)
         f.addRow(at)
+        # auto-tune lockouts: frequencies Snap / Jump skip (saved in lockouts.json, tagged)
+        from . import lockout as _lockout
+        from .lockout_view import lockout_file
+        self._lockout_path = lockout_file()
+        self.lockouts = _lockout.load(self._lockout_path)
+        self._strong_seen: list[tuple[float, float]] = []
+        self._strong_t = 0.0
+        lo = QtWidgets.QHBoxLayout()
+        self.lockout_btn = QtWidgets.QPushButton("🔒 Lock out")
+        self.lockout_btn.setToolTip("Lock out the tuned frequency (shortcut L): Snap to signal and\n"
+                                    "Jump to strongest will skip it. The width is the current bandwidth;\n"
+                                    "the tag comes from the frequency list or the signal identifier.")
+        self.lockout_btn.setShortcut("L")
+        self.lockout_btn.clicked.connect(self.on_lockout)
+        self.lockouts_btn = QtWidgets.QPushButton()
+        self.lockouts_btn.setToolTip("See, tag, resize, switch off or remove lockouts.")
+        self.lockouts_btn.clicked.connect(self.on_lockouts)
+        lo.addWidget(self.lockout_btn)
+        lo.addWidget(self.lockouts_btn)
+        f.addRow(lo)
+        self._lockouts_changed()
         self.step_combo = QtWidgets.QComboBox()
         for name, val in STEPS:
             self.step_combo.addItem(name, val)
@@ -378,12 +422,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # ---- Display -------------------------------------------------------
         g = QtWidgets.QGroupBox("Display")
         f = QtWidgets.QFormLayout(g)
-        self.fft_combo = QtWidgets.QComboBox()
-        for n in (1024, 2048, 4096, 8192, 16384):
-            self.fft_combo.addItem(str(n), n)
-        self.fft_combo.setCurrentIndex(1)
-        self.fft_combo.currentIndexChanged.connect(
-            lambda _: self.engine.set_fft_size(self.fft_combo.currentData()))
+        self.fft_combo = QtWidgets.QComboBox()          # filled by DisplayControls (bigger sizes: GPU edition)
         f.addRow("FFT size", self.fft_combo)
         self.avg_slider = self._slider(1, 100, 1, 40, lambda x: setattr(self.view, "avg_alpha", x / 100), "%")
         self.avg_slider[1].setToolTip("Lower = smoother spectrum line")
@@ -392,14 +431,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.hi_slider = self._slider(-140, 0, 1, -40, lambda _: self.on_levels(), "dB")
         f.addRow("Floor", self.lo_slider[0])
         f.addRow("Ceiling", self.hi_slider[0])
-        row = QtWidgets.QHBoxLayout()
-        auto = QtWidgets.QPushButton("Auto levels")
-        auto.clicked.connect(self.on_auto_levels)
-        self.peak_chk = QtWidgets.QCheckBox("Peak hold")
-        self.peak_chk.toggled.connect(self.on_peak)
-        row.addWidget(auto)
-        row.addWidget(self.peak_chk)
-        f.addRow(row)
+        from .display_panel import DisplayControls       # contrast, colours, speed, holds, scopes, More…
+        self.display = DisplayControls(self, f)
         v.addWidget(g)
         v.addStretch(1)
 
@@ -476,6 +509,7 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addAction("Restore default settings…", self.on_restore_defaults)
         t.addSeparator()
         t.addAction("GPU acceleration…", self.on_gpu_dialog)
+        t.addAction("Create desktop icon", self.on_create_desktop_icon)
         self._build_look_menus(mb)
         self.grc_menu = mb.addMenu("&GNU Radio")
         self.grc_menu.aboutToShow.connect(self._fill_grc_menu)
@@ -1012,10 +1046,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._gpuChanged.connect(self._update_gpu_label)
         accel.on_change(self._gpuChanged.emit)
         accel.set_enabled(self.settings.value("gpu_enabled", True, type=bool))
+        # the user's manual choices (per job, balance, memory cap) from Tools > GPU acceleration
+        accel.load_manual_state(str(self.settings.value("gpu_manual", "") or ""))
         if edition.IS_GPU or accel.available():
             self._gpu_tuner = accel.Tuner()
             self._gpu_tuner.start()
         self._update_gpu_label()
+
+    def _save_gpu_manual(self):
+        import json
+        self.settings.setValue("gpu_manual", json.dumps(accel.manual_state()))
 
     def _update_gpu_label(self):
         if not (edition.IS_GPU or accel.available()):
@@ -1028,30 +1068,71 @@ class MainWindow(QtWidgets.QMainWindow):
         elif not accel.enabled():
             self.gpu_lbl.setText("GPU: off")
             self.gpu_lbl.setStyleSheet("color: #9e9e9e")
-        elif not accel.tuning_done():
+        elif not accel.tuning_done() and not accel.decisions():
             self.gpu_lbl.setText(f"GPU: measuring {i.name}…")
             self.gpu_lbl.setStyleSheet("color: #81c784")
         else:
-            d = accel.decisions()
-            n = sum(1 for v in d.values() if v.get("gpu"))
-            self.gpu_lbl.setText(f"GPU: {i.name} ({n}/{len(d)} jobs)")
+            n, total = accel.gpu_job_count()
+            manual = ", manual" if accel.manual() != accel.Manual() else ""
+            self.gpu_lbl.setText(f"GPU: {i.name} ({n}/{total} jobs{manual})")
             self.gpu_lbl.setStyleSheet("color: #81c784")
-        self.gpu_lbl.setToolTip(accel.summary() + "\nClick for details.")
+        self.gpu_lbl.setToolTip(accel.summary() + "\nClick for details and settings.")
 
     def _offer_shortcuts(self):
-        self.settings.setValue("gpu_shortcuts_asked", True)
+        """First start on Windows (portable .exe or run_windows.bat): a Start menu entry is
+        always added; the desktop icon only if wanted. Asked once, never again."""
+        if self.settings.value(edition.ASKED_KEY, False, type=bool):
+            return
+        other = ("\n\nIt's a separate app from the standard HackRF Studio, so you can keep both and compare "
+                 "them. Your frequency list and recordings are shared; settings are kept separately."
+                 if edition.IS_GPU else "")
         r = QtWidgets.QMessageBox.question(
             self, edition.APP_NAME,
-            f"Add \"{edition.APP_NAME}\" to the Desktop and the Start menu?\n\n"
-            "It's a separate app from the standard HackRF Studio, so you can keep both and compare them. "
-            "Your frequency list and recordings are shared; settings are kept separately.")
-        if r == QtWidgets.QMessageBox.Yes:
-            self.status(edition.create_shortcuts(), 10000)
+            f"Create a desktop icon for {edition.APP_NAME}?\n\n"
+            f"\"{edition.APP_NAME}\" is added to the Start menu either way. You can add the desktop icon "
+            f"later with Tools > Create desktop icon.{other}",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.Yes)
+        desktop = r == QtWidgets.QMessageBox.Yes
+        edition.remember_answer(self.settings, desktop)
+        self._run_shortcuts(desktop)
+
+    _shortcutsDone = QtCore.Signal(str)
+
+    def _run_shortcuts(self, desktop: bool, done=None):
+        """Makes the shortcuts in a thread (PowerShell takes a second or two to start)."""
+        if not getattr(self, "_shortcuts_hooked", False):
+            self._shortcuts_hooked = True
+            self._shortcutsDone.connect(self._on_shortcuts_done)
+        self._shortcuts_cb = done
+
+        def work():
+            self._shortcutsDone.emit(edition.create_shortcuts(desktop=desktop, start_menu=True))
+        threading.Thread(target=work, name="shortcuts", daemon=True).start()
+
+    def _on_shortcuts_done(self, msg: str):
+        self.status(msg, 10000)
+        cb, self._shortcuts_cb = getattr(self, "_shortcuts_cb", None), None
+        if cb is not None:
+            cb(msg)
+
+    def on_create_desktop_icon(self):
+        if os.name != "nt":
+            QtWidgets.QMessageBox.information(
+                self, "Create desktop icon", "Desktop icons are made on Windows only. On this system, start "
+                "HackRF Studio with  python -m hackrf_studio  or add a launcher with your desktop's tools.")
+            return
+        edition.remember_answer(self.settings, True)
+        self.status("Adding the desktop icon and Start menu entry…", 5000)
+        self._run_shortcuts(True, done=lambda m: QtWidgets.QMessageBox.information(
+            self, "Create desktop icon", m))
 
     def on_gpu_dialog(self):
+        self._build_gpu_dialog().exec()
+
+    def _build_gpu_dialog(self) -> QtWidgets.QDialog:
         dlg = QtWidgets.QDialog(self)
         dlg.setWindowTitle("GPU acceleration")
-        dlg.resize(720, 520)
+        dlg.resize(780, 720)
         v = QtWidgets.QVBoxLayout(dlg)
         i = accel.info()
         if i.ok:
@@ -1065,9 +1146,13 @@ class MainWindow(QtWidgets.QMainWindow):
         lbl = QtWidgets.QLabel(head)
         lbl.setWordWrap(True)
         v.addWidget(lbl)
-        on = QtWidgets.QCheckBox("Use the GPU for the jobs it does faster")
+        live = QtWidgets.QLabel("")
+        live.setStyleSheet("color: #9e9e9e")
+        v.addWidget(live)
+        on = QtWidgets.QCheckBox("Use the GPU")
         on.setChecked(accel.enabled() or (not i.ok and self.settings.value("gpu_enabled", True, type=bool)))
         on.setEnabled(i.ok)
+        on.setToolTip("Master switch. Off: everything runs on the processor, whatever is set below.")
         v.addWidget(on)
         note = QtWidgets.QLabel(
             "When the app starts, it times each heavy job on the graphics card and on the processor, checks "
@@ -1076,8 +1161,100 @@ class MainWindow(QtWidgets.QMainWindow):
         note.setWordWrap(True)
         note.setStyleSheet("color: #9e9e9e")
         v.addWidget(note)
-        table = QtWidgets.QTableWidget(0, 4)
-        table.setHorizontalHeaderLabels(["Job", "Runs on", "Processor (ms)", "GPU (ms)"])
+
+        # ---- manual controls on top of the automatic choice
+        mg = QtWidgets.QGroupBox("Processor / GPU split")
+        mf = QtWidgets.QGridLayout(mg)
+        combos = {}
+        names = {"auto": "Automatic (measured)", "cpu": "Processor", "gpu": "GPU"}
+        for r_, (op, label) in enumerate(accel.TASKS.items()):
+            mf.addWidget(QtWidgets.QLabel(label), r_, 0)
+            cb = QtWidgets.QComboBox()
+            for c in accel.CHOICES:
+                cb.addItem(names[c], c)
+            cb.setToolTip("Automatic: wherever it measured faster (with the balance below).\n"
+                          "Processor / GPU: always there. A job that failed the GPU check stays on the processor.")
+            mf.addWidget(cb, r_, 1, 1, 2)
+            combos[op] = cb
+        r_ = len(accel.TASKS)
+        mf.addWidget(QtWidgets.QLabel("Balance (Automatic jobs)"), r_, 0)
+        bal = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        bal.setRange(0, len(accel.BALANCE) - 1)
+        bal.setPageStep(1)
+        bal.setTickPosition(QtWidgets.QSlider.TicksBelow)
+        bal.setToolTip("Left: keep work on the processor unless the GPU is much faster.\n"
+                       "Right: send more work to the GPU to free the processor, even if the GPU is a bit slower.")
+        mf.addWidget(bal, r_, 1)
+        bal_lbl = QtWidgets.QLabel("")
+        bal_lbl.setMinimumWidth(260)
+        bal_lbl.setWordWrap(True)
+        mf.addWidget(bal_lbl, r_, 2)
+        r_ += 1
+        mf.addWidget(QtWidgets.QLabel("GPU memory cap"), r_, 0)
+        mem = QtWidgets.QSpinBox()
+        mem.setRange(0, 100)
+        mem.setSingleStep(5)
+        mem.setSuffix(" % of the card")
+        mem.setSpecialValueText("No cap")
+        mem.setToolTip("The most graphics memory this app keeps for its work. A job that needs more runs on\n"
+                       "the processor instead. Leave room for games or other GPU programs running alongside.")
+        mf.addWidget(mem, r_, 1)
+        mem_lbl = QtWidgets.QLabel("")
+        mem_lbl.setStyleSheet("color: #9e9e9e")
+        mf.addWidget(mem_lbl, r_, 2)
+        r_ += 1
+        reset = QtWidgets.QPushButton("Reset to automatic")
+        reset.setToolTip("Every job back to Automatic, balance in the middle, no memory cap.")
+        mf.addWidget(reset, r_, 0)
+        cores = QtWidgets.QLabel(
+            "The graphics driver shares the card's CUDA cores between all programs: an app can't reserve a "
+            "number of them. These settings regulate the load instead, by choosing which work goes to the card "
+            "and how much of its memory this app may hold.")
+        cores.setWordWrap(True)
+        cores.setStyleSheet("color: #9e9e9e")
+        mf.addWidget(cores, r_ + 1, 0, 1, 3)
+        mf.setColumnStretch(2, 1)
+        mg.setEnabled(i.ok)
+        v.addWidget(mg)
+
+        def show_manual():
+            m = accel.manual()
+            for op, cb in combos.items():
+                cb.blockSignals(True)
+                cb.setCurrentIndex(max(0, cb.findData(m.overrides.get(op, "auto"))))
+                cb.blockSignals(False)
+            bal.blockSignals(True)
+            bal.setValue(m.balance)
+            bal.blockSignals(False)
+            bal_lbl.setText(accel.BALANCE[m.balance][0])
+            mem.blockSignals(True)
+            mem.setValue(m.mem_limit_pct)
+            mem.blockSignals(False)
+        show_manual()
+
+        def changed():
+            for op, cb in combos.items():
+                accel.set_override(op, cb.currentData())
+            accel.set_balance(bal.value())
+            if mem.value() != accel.memory_limit_pct():
+                accel.set_memory_limit(mem.value())
+            bal_lbl.setText(accel.BALANCE[bal.value()][0])
+            self._save_gpu_manual()
+            fill()
+        for cb in combos.values():
+            cb.currentIndexChanged.connect(lambda _i: changed())
+        bal.valueChanged.connect(lambda _v: changed())
+        mem.valueChanged.connect(lambda _v: changed())
+
+        def do_reset():
+            accel.reset_manual()
+            self._save_gpu_manual()
+            show_manual()
+            fill()
+        reset.clicked.connect(do_reset)
+
+        table = QtWidgets.QTableWidget(0, 5)
+        table.setHorizontalHeaderLabels(["Job", "Runs on", "Why", "Processor (ms)", "GPU (ms)"])
         table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -1091,29 +1268,33 @@ class MainWindow(QtWidgets.QMainWindow):
             for k, r in d.items():
                 row = table.rowCount()
                 table.insertRow(row)
-                where = "GPU" if r.get("gpu") else ("processor (GPU failed)" if r.get("error") else
-                                                    "processor (didn't match)" if not r.get("ok", True)
-                                                    else "processor")
-                for c, val in enumerate((r.get("label", k), where, r.get("cpu_ms", ""), r.get("gpu_ms", ""))):
+                gpu, why = accel.where(k.split("|")[0], k)
+                for c, val in enumerate((r.get("label", k), "GPU" if gpu else "processor", why,
+                                         r.get("cpu_ms", ""), r.get("gpu_ms", ""))):
                     it = QtWidgets.QTableWidgetItem(f"{val:.2f}" if isinstance(val, float) else str(val))
-                    if c == 1 and r.get("gpu"):
+                    if c == 1 and gpu:
                         it.setForeground(QtGui.QColor("#81c784"))
                     table.setItem(row, c, it)
             if i.ok and not accel.tuning_done():
                 status.setText("Measuring… (the table fills in as each job is timed)")
             elif d:
-                n = sum(1 for r in d.values() if r.get("gpu"))
-                status.setText(f"{n} of {len(d)} jobs run on the GPU.")
+                n, total = accel.gpu_job_count()
+                status.setText(f"{n} of {total} jobs run on the GPU.")
             else:
                 status.setText("")
+            live.setText(self._gpu_live_text())
+            used, held = accel.memory_in_use()
+            mem_lbl.setText(f"this app: {sysmon.fmt_mb(used / 2 ** 20)} in use, "
+                            f"{sysmon.fmt_mb(held / 2 ** 20)} held" if held else "")
         fill()
         timer = QtCore.QTimer(dlg)
         timer.timeout.connect(fill)
-        timer.start(500)
+        timer.start(1000)
 
         def toggled(c):
             self.settings.setValue("gpu_enabled", bool(c))
             accel.set_enabled(bool(c))
+            fill()
         on.toggled.connect(toggled)
         row = QtWidgets.QHBoxLayout()
         again = QtWidgets.QPushButton("Measure again")
@@ -1129,16 +1310,80 @@ class MainWindow(QtWidgets.QMainWindow):
             fill()
         again.clicked.connect(remeasure)
         row.addWidget(again)
-        if edition.IS_GPU and updater.is_frozen() and os.name == "nt":
-            sc = QtWidgets.QPushButton("Add Desktop and Start menu shortcuts")
-            sc.clicked.connect(lambda: status.setText(edition.create_shortcuts()))
+        if os.name == "nt":
+            sc = QtWidgets.QPushButton("Create desktop icon")
+            sc.clicked.connect(self.on_create_desktop_icon)
             row.addWidget(sc)
         row.addStretch(1)
         close = QtWidgets.QPushButton("Close")
         close.clicked.connect(dlg.accept)
         row.addWidget(close)
         v.addLayout(row)
-        dlg.exec()
+        return dlg
+
+    def _gpu_live_text(self) -> str:
+        mon = getattr(self, "_gpu_mon", None)
+        r = mon.latest if mon is not None else None
+        if r is None:
+            return ""
+        util = f"{r.util_pct:.0f}% busy" if r.util_pct is not None else "load unknown"
+        return (f"Card now: {util}, memory {sysmon.fmt_mb(r.mem_used_mb)} of {sysmon.fmt_mb(r.mem_total_mb)} "
+                f"(all programs; from {r.source})")
+
+    # ---- CPU / GPU monitors on the status bar ---------------------------------------
+    def _start_monitors(self, sb):
+        self._cpu_mon = sysmon.CpuMonitor()
+        self.cpu_meter = LoadMeter("CPU", "#4fc3f7")
+        self.cpu_meter.setToolTip("Processor used by HackRF Studio (blue), and by the whole PC (grey line).\n"
+                                  "Click for details.")
+        self.cpu_meter.clicked.connect(self._on_monitor_clicked)
+        sb.addPermanentWidget(self.cpu_meter)
+        self._gpu_mon = None
+        self.gpu_meter = None
+        if edition.IS_GPU:
+            self._gpu_mon = sysmon.GpuMonitor(interval=2.0)
+            self._gpu_mon.start()
+            self.gpu_meter = LoadMeter("GPU", "#81c784")
+            self.gpu_meter.setToolTip("Graphics card load (all programs). Click for GPU settings.")
+            self.gpu_meter.clicked.connect(self.on_gpu_dialog)
+            sb.addPermanentWidget(self.gpu_meter)
+        self._mon_timer = QtCore.QTimer(self)
+        self._mon_timer.timeout.connect(self._update_monitors)
+        self._mon_timer.start(2000)
+
+    def _update_monitors(self):
+        app_pct, sys_pct = self._cpu_mon.sample()
+        if app_pct is not None:
+            txt = f"CPU {app_pct:.0f}%" + (f" · PC {sys_pct:.0f}%" if sys_pct is not None else "")
+            self.cpu_meter.push(app_pct, txt, sys_pct)
+        if self.gpu_meter is not None:
+            r = self._gpu_mon.latest
+            if r is not None:
+                util = f"{r.util_pct:.0f}%" if r.util_pct is not None else "?"
+                self.gpu_meter.push(r.util_pct, f"GPU {util} · {sysmon.fmt_mb(r.mem_used_mb)}/"
+                                    f"{sysmon.fmt_mb(r.mem_total_mb)}")
+                self.gpu_meter.setToolTip(f"{r.name or 'Graphics card'}: {util} busy, memory "
+                                          f"{sysmon.fmt_mb(r.mem_used_mb)} of {sysmon.fmt_mb(r.mem_total_mb)} "
+                                          f"(all programs, {r.source}).\nClick for GPU settings.")
+            elif not self._gpu_mon.available:
+                self.gpu_meter.push(None, "GPU –")
+                self.gpu_meter.setToolTip(f"Can't read the graphics card's load: {self._gpu_mon.error or '?'}.\n"
+                                          "Click for GPU settings.")
+
+    def _on_monitor_clicked(self):
+        if edition.IS_GPU:
+            self.on_gpu_dialog()
+            return
+        m = self._cpu_mon
+        app_pct = "?" if m.app_pct is None else f"{m.app_pct:.0f}%"
+        sys_pct = "?" if m.sys_pct is None else f"{m.sys_pct:.0f}%"
+        QtWidgets.QMessageBox.information(
+            self, "Processor load",
+            f"HackRF Studio: {app_pct} of the whole processor ({m.ncpu} logical cores = 100%).\n"
+            f"Whole PC: {sys_pct}.\n\n"
+            "To use less: lower the sample rate or the FFT size, close tabs that decode in the background "
+            "(trunking, ACARS, Remote ID), or try HackRF Studio GPU on a PC with an NVIDIA card.\n\n"
+            f"(measured with {m.source})")
 
     def on_about(self):
         QtWidgets.QMessageBox.about(
@@ -1256,6 +1501,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.gpu_lbl.setStyleSheet("color: #81c784")
         self.gpu_lbl.mouseReleaseEvent = lambda _e: self.on_gpu_dialog()
         sb.addPermanentWidget(self.gpu_lbl)
+        self._start_monitors(sb)
 
     def status(self, msg: str, ms: int = 6000):
         self.statusBar().showMessage(msg, ms)
@@ -1294,7 +1540,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.on_mode(self.mode_combo.currentText())
         self.lna[1].setValue(self._setting_num("lna", 16) // 8)
         self.vga[1].setValue(self._setting_num("vga", 20) // 2)
-        self.auto_gain.setChecked(str(s.value("auto_gain", "true")).lower() == "true")
+        if s.value("auto_gain_v2") is None:      # on for everyone once (Tony: "checked at start"), then theirs
+            self.auto_gain.setChecked(True)
+            s.setValue("auto_gain_v2", True)
+        else:
+            self.auto_gain.setChecked(str(s.value("auto_gain", "true")).lower() == "true")
         self.vol[1].setValue(self._setting_num("vol", 50))
         self.freq_box.blockSignals(True)
         self.freq_box.setValue(self._setting_num("freq", 100.1e6, float) / 1e6)
@@ -1317,6 +1567,7 @@ class MainWindow(QtWidgets.QMainWindow):
         s.setValue("lna", lna)
         s.setValue("vga", vga)
         s.setValue("auto_gain", self.auto_gain.isChecked())
+        self.display.save()
         s.setValue("vol", self.vol[1].value())
         s.setValue("freq", self.engine.listen_freq)
 
@@ -2063,6 +2314,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _show_identified(self, res: dict):
         from . import sigid
+        self._last_sigid = (float(res.get("freq") or self.engine.listen_freq or 0.0), res)   # lockout tags
         lines = [sigid.summary_line(res), ""]
         for c in (res.get("candidates") or [])[:5]:
             lines.append(f"{c['confidence'] * 100:.0f}%  {c['name']}: {c['reason']}")
@@ -3379,9 +3631,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         bw = float(self.bw_combo.currentData() or 25e3)
         tuned = self.freq_box.value() * 1e6
-        f = autotune.snap(s[0], s[1], s[2], tuned, max(25e3, bw))
+        f = autotune.snap(s[0], s[1], s[2], tuned, max(25e3, bw), lockouts=self._lockout_ranges())
         if f is None:
-            self.status("Auto tune: no signal close to the tuned frequency.", 5000)
+            self.status("Auto tune: no signal close to the tuned frequency"
+                        + (" (lockouts skipped)." if self._lockout_ranges() else "."), 5000)
             return
         self.freq_box.setValue(f / 1e6)
         self.status(f"Snapped to {f / 1e6:.6f} MHz.", 5000)
@@ -3391,14 +3644,69 @@ class MainWindow(QtWidgets.QMainWindow):
         s = self._spec_now()
         if s is None:
             return
-        bw = float(self.bw_combo.currentData() or 25e3)
+        bw = max(25e3, float(self.bw_combo.currentData() or 25e3))
         tuned = self.freq_box.value() * 1e6
-        f = autotune.strongest(s[0], s[1], s[2], avoid=tuned, avoid_hz=max(25e3, bw))
+        now = time.time()
+        if now - self._strong_t > 8.0:              # a fresh run of presses
+            self._strong_seen = []
+        self._strong_t = now
+        locks = self._lockout_ranges()
+        # pressed again: also skip the ones already visited, so it walks down the list
+        f = autotune.strongest(s[0], s[1], s[2], avoid=tuned, avoid_hz=bw,
+                               lockouts=locks + self._strong_seen)
+        if f is None and self._strong_seen:          # visited them all: start over (lockouts still apply)
+            self._strong_seen = []
+            f = autotune.strongest(s[0], s[1], s[2], avoid=tuned, avoid_hz=bw, lockouts=locks)
         if f is None:
-            self.status("Auto tune: nothing stands out above the noise.", 5000)
+            self.status("Auto tune: nothing stands out above the noise"
+                        + (" (lockouts skipped)." if locks else "."), 5000)
             return
+        self._strong_seen += [(tuned - bw, tuned + bw), (f - bw, f + bw)]
         self.freq_box.setValue(f / 1e6)
         self.status(f"Jumped to the strongest signal: {f / 1e6:.6f} MHz.", 5000)
+
+    # auto-tune lockouts
+    def _lockout_ranges(self) -> list[tuple[float, float]]:
+        from . import lockout as _lockout
+        return _lockout.ranges(self.lockouts)
+
+    def _lockouts_changed(self):
+        n = len(self.lockouts)
+        off = sum(1 for x in self.lockouts if not x.enabled)
+        self.lockouts_btn.setText(f"Lockouts ({n})…" if not off else f"Lockouts ({n - off}/{n})…")
+
+    def _lockout_here(self):
+        """(Hz, width, tag) for a lockout at the tuned frequency."""
+        from . import lockout as _lockout
+        hz = self.freq_box.value() * 1e6
+        width = max(_lockout.MIN_WIDTH_HZ, float(self._bandwidth() or _lockout.DEFAULT_WIDTH_HZ))
+        tag = _lockout.suggest_tag(hz, self.presets.all_presets(), getattr(self, "_last_sigid", None),
+                                   tolerance=max(15e3, width / 2))
+        return hz, width, tag
+
+    def on_lockout(self):
+        from . import lockout as _lockout
+        hz, width, tag = self._lockout_here()
+        tag, ok = QtWidgets.QInputDialog.getText(
+            self, "Lock out", f"Skip {hz / 1e6:.4f} MHz (± {width / 2e3:g} kHz) when auto tuning.\nTag:",
+            text=tag)
+        if not ok:
+            return
+        _lockout.add(self.lockouts, hz, width, tag.strip())
+        try:
+            _lockout.save(self._lockout_path, self.lockouts)
+        except OSError as e:
+            self.status(f"Couldn't save the lockout list: {e}", 8000)
+        self._lockouts_changed()
+        self.status(f"Locked out {hz / 1e6:.4f} MHz ({tag.strip() or 'no tag'}).", 5000)
+
+    def on_lockouts(self):
+        from .lockout_view import LockoutDialog
+        d = LockoutDialog(self, self.lockouts, self._lockout_path, current=self._lockout_here,
+                          tune=lambda hz: self.freq_box.setValue(hz / 1e6))
+        d.changed.connect(self._lockouts_changed)
+        d.exec()
+        self._lockouts_changed()
 
     def on_tick(self):
         e = self.engine
@@ -3463,7 +3771,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if (self.view.center, self.view.rate) != (e.source.center_freq, e.source.sample_rate):
                 self._sync_view()
             self.view.push(spectra)
-            self._last_spec = (np.mean(np.asarray(spectra[-4:]), axis=0), e.source.center_freq, e.source.sample_rate)
+            last4 = [p for p in spectra[-4:] if p.size == spectra[-1].size]   # an FFT size change mid-tick
+            self._last_spec = (np.mean(np.asarray(last4), axis=0), e.source.center_freq, e.source.sample_rate)
             try:
                 self.scrub.push(np.array(spectra), e.source.center_freq, e.source.sample_rate)
             except Exception:  # noqa: BLE001 - rows of different FFT sizes in one tick

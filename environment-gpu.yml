@@ -20,6 +20,7 @@ dependencies:
   - soapysdr-module-plutosdr
   - soapysdr-module-bladerf
   - openpyxl                 # Excel import/export of the frequency list
+  - psutil                   # processor load on the status bar (optional: os.times() without it)
   # GPU (CUDA 12.9 covers GTX 900 series up to RTX 50 series; needs an NVIDIA driver from 2023 or newer)
   - cuda-version=12.9
   - cupy-core
@@ -34,3 +35,4 @@ dependencies:
       - sounddevice>=0.4.6   # speaker output (bundles PortAudio on Windows)
       - sgp4>=2.22           # weather satellite pass prediction
       - pyserial>=3.5        # USB / serial GPS
+      - nvidia-ml-py>=12     # graphics card load on the status bar (optional: nvidia-smi without it)

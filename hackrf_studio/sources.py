@@ -35,6 +35,7 @@ class IQSource:
     def set_sample_rate(self, sps: float) -> None: self.sample_rate = float(sps)
     def set_gain(self, name: str, value: float) -> None: ...
     def set_bandwidth(self, hz: float | None) -> None: ...   # analog baseband filter (None = automatic)
+    def set_ppm(self, ppm: float) -> None: ...   # frequency correction (only real radios have one)
 
     overflows = 0   # times the device dropped samples (the engine tells decoders about the gap)
 
@@ -92,6 +93,12 @@ class SoapySource(IQSource):
     # HackRF gain stages as exposed by SoapyHackRF
     GAIN_RANGES = {"LNA": (0, 40, 8), "VGA": (0, 62, 2), "AMP": (0, 14, 14)}
 
+    # Frequency correction in ppm, for every radio opened from now on (Source > Frequency
+    # correction). Same sign as rtl_sdr, SDR# and gqrx: positive = the radio's clock runs fast,
+    # so without correction signals show up below their true frequency. `center_freq` stays
+    # the true frequency; only the frequency sent to the radio is corrected.
+    ppm_default = 0.0
+
     def __init__(self, sample_rate=10e6, center_freq=100e6, serial: str | None = None,
                  driver: str = "hackrf"):
         from . import radios
@@ -147,7 +154,10 @@ class SoapySource(IQSource):
         self.overflows = 0
         self.bb_override: float | None = None   # forced baseband filter (Hz), e.g. 20 MHz for Wi-Fi/FPV
         self._apply_rate()
-        self.dev.setFrequency(S.SOAPY_SDR_RX, 0, self.center_freq)
+        self.ppm = 0.0
+        self._hw_ppm = False          # True: the driver applies the correction itself
+        self.set_ppm(self.ppm_default, retune=False)
+        self.dev.setFrequency(S.SOAPY_SDR_RX, 0, self.hw_freq(self.center_freq))
         self.gains = {"LNA": 16, "VGA": 20, "AMP": 0}
         for k, v in self.gains.items():
             self.set_gain(k, v)
@@ -279,8 +289,36 @@ class SoapySource(IQSource):
 
     def set_center_freq(self, hz: float) -> None:
         self.center_freq = float(hz)
-        self.dev.setFrequency(self._soapy.SOAPY_SDR_RX, 0, self.center_freq)
+        self.dev.setFrequency(self._soapy.SOAPY_SDR_RX, 0, self.hw_freq(self.center_freq))
         self._drain()
+
+    def hw_freq(self, hz: float) -> float:
+        """The frequency to send to the radio so it really tunes to `hz`."""
+        if self._hw_ppm or not self.ppm:
+            return float(hz)
+        return float(hz) / (1.0 + self.ppm * 1e-6)
+
+    def set_ppm(self, ppm: float, retune: bool = True) -> None:
+        """Frequency correction. Radios whose driver has its own (RTL-SDR...) use it; others
+        (the HackRF) are corrected here, by tuning to a slightly different frequency."""
+        try:
+            ppm = max(-1000.0, min(1000.0, float(ppm)))
+        except (TypeError, ValueError):
+            ppm = 0.0
+        if ppm == self.ppm and not retune:
+            return
+        self.ppm = ppm
+        S = self._soapy
+        self._hw_ppm = False
+        try:
+            if self.dev.hasFrequencyCorrection(S.SOAPY_SDR_RX, 0):
+                self.dev.setFrequencyCorrection(S.SOAPY_SDR_RX, 0, ppm)
+                self._hw_ppm = True
+        except Exception:  # noqa: BLE001 - older bindings / driver without it: done in software
+            self._hw_ppm = False
+        if retune:
+            self.dev.setFrequency(S.SOAPY_SDR_RX, 0, self.hw_freq(self.center_freq))
+            self._drain()
 
     def _drain(self) -> None:
         """Throw away samples already waiting in the driver's buffers (taken before a retune),
