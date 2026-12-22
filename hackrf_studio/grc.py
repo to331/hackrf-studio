@@ -13,6 +13,9 @@ import shutil
 import subprocess
 import sys
 
+GROUPS = {"01_start_here": "Start here", "02_radio_receivers": "Radio receivers",
+          "03_record_and_play": "Record and play", "04_planes_ships_data": "Planes, ships and data",
+          "05_learn": "Learn how it works"}
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLED = os.path.join(HERE, "gnuradio")
 
@@ -33,17 +36,25 @@ def flowgraph_info(path: str) -> dict:
     except OSError:
         head = ""
     name = os.path.splitext(os.path.basename(path))[0]
+    bundled = os.path.abspath(path).startswith(os.path.abspath(BUNDLED) + os.sep)
+    folder = os.path.basename(os.path.dirname(path)) if bundled and os.path.dirname(path) != BUNDLED else ""
+    group = GROUPS.get(folder) or re.sub(r"^\d+_", "", folder).replace("_", " ").capitalize()
     return {"path": path, "title": _field(head, "title") or name.replace("_", " ").capitalize(),
-            "description": _field(head, "description"), "bundled": os.path.dirname(path) == BUNDLED}
+            "description": _field(head, "description"), "bundled": bundled, "group": group}
 
 
 def library(extra: list[str] | None = None) -> list[dict]:
-    """Bundled flowgraphs, then the user's own (Documents\\HackRF Studio\\GNU Radio), by title."""
+    """Bundled flowgraphs (by folder), then the user's own (Documents\\HackRF Studio\\GNU Radio), by title."""
     out = []
+    bundled_rel = {os.path.relpath(p, BUNDLED).lower()
+                   for p in glob.glob(os.path.join(BUNDLED, "**", "*.grc"), recursive=True)}
     for folder in [BUNDLED, user_folder()] + list(extra or []):
         if os.path.isdir(folder):
             files = sorted(glob.glob(os.path.join(folder, "**", "*.grc"), recursive=True))
-            out += sorted((flowgraph_info(p) for p in files), key=lambda d: d["title"].lower())
+            if folder == user_folder():
+                files = [p for p in files if os.path.relpath(p, folder).lower() not in bundled_rel]
+            out += sorted((flowgraph_info(p) for p in files),
+                          key=lambda d: (os.path.dirname(d["path"]), d["title"].lower()))
     return out
 
 
@@ -78,11 +89,15 @@ def launch(companion: str, flowgraph: str | None = None) -> subprocess.Popen:
     user's folder so edits and GRC's generated .py files don't land inside the app."""
     args = [companion]
     if flowgraph:
-        if os.path.dirname(flowgraph) == BUNDLED:
-            os.makedirs(user_folder(), exist_ok=True)
-            dst = os.path.join(user_folder(), os.path.basename(flowgraph))
+        if os.path.abspath(flowgraph).startswith(os.path.abspath(BUNDLED) + os.sep):
+            rel = os.path.relpath(flowgraph, BUNDLED)
+            dst = os.path.join(user_folder(), rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
             if not os.path.exists(dst):
                 shutil.copy2(flowgraph, dst)
+            readme = os.path.join(os.path.dirname(flowgraph), "README.md")
+            if os.path.exists(readme) and not os.path.exists(os.path.join(os.path.dirname(dst), "README.md")):
+                shutil.copy2(readme, os.path.dirname(dst))
             flowgraph = dst
         args.append(flowgraph)
     kw = {}

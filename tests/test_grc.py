@@ -23,4 +23,4 @@ def test_find_and_launch_copy(tmp_path, monkeypatch):
     fg = grc.library()[0]["path"]
     p = grc.launch(str(fake), fg)
     p.wait(10)
-    assert (tmp_path / "mine" / os.path.basename(fg)).exists()
+    assert (tmp_path / "mine" / os.path.relpath(fg, grc.BUNDLED)).exists()

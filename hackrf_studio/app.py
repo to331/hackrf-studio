@@ -632,13 +632,20 @@ class MainWindow(QtWidgets.QMainWindow):
         m = self.grc_menu
         m.clear()
         lib = grc.library()
+        subs: dict[str, QtWidgets.QMenu] = {}
         mine_started = False
         for d in lib:
-            if not d["bundled"] and not mine_started:
+            target = m
+            if d["bundled"] and d["group"]:
+                if d["group"] not in subs:
+                    subs[d["group"]] = m.addMenu(d["group"])
+                    subs[d["group"]].setToolTipsVisible(True)
+                target = subs[d["group"]]
+            elif not d["bundled"] and not mine_started:
                 m.addSeparator()
                 m.addSection("My flowgraphs")
                 mine_started = True
-            a = m.addAction(d["title"], lambda p=d["path"]: self.open_flowgraph(p))
+            a = target.addAction(d["title"], lambda p=d["path"]: self.open_flowgraph(p))
             a.setToolTip(d["description"])
             a.setStatusTip(d["description"])
         if not lib:
