@@ -44,6 +44,7 @@ jobs:
           python tests/test_alerts.py
           python tests/test_v05.py
           python tests/test_ism.py
+          python tests/test_meters.py
           python tests/test_sonde.py
           python tests/test_acars.py
           python tests/test_webremote.py

@@ -3830,6 +3830,39 @@
    ]
   },
   {
+   "name": "Utility meters",
+   "note": "Opens the Utility meters tab: unencrypted meter readings only; encrypted smart meters are only counted.",
+   "items": [
+    [
+     912.6,
+     "METER",
+     "Itron ERT meters (SCM, SCM+, IDM): electric, gas, water",
+     "Hop across 910-920 MHz; 912.6 MHz is a common listening spot",
+     {
+      "ext": "rtlamr"
+     }
+    ],
+    [
+     912.38,
+     "METER",
+     "Neptune R900 water meters",
+     "",
+     {
+      "ext": "rtlamr"
+     }
+    ],
+    [
+     915.0,
+     "METER",
+     "Utility meters, whole 910-920 MHz band",
+     "Needs 12.5 Msps (HackRF)",
+     {
+      "ext": "rtlamr"
+     }
+    ]
+   ]
+  },
+  {
    "name": "Video transmitters and hidden cameras",
    "note": "Analog video opens the video viewer; the camera finder lists cameras on Wi-Fi too (detection only).",
    "items": [

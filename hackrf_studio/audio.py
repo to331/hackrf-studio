@@ -37,7 +37,11 @@ class AudioOutput:
 
     tap = None      # optional callable(audio, rate): the phone remote's audio (webremote.py)
 
+    last_rms = 0.0  # loudness of the last block (the vintage VU meter)
+
     def write(self, audio: np.ndarray) -> None:
+        if audio.size:
+            self.last_rms = float(np.sqrt(np.mean(np.square(audio[::4], dtype=np.float32))))
         tap = self.tap
         if tap is not None and audio.size:
             try:

@@ -10,7 +10,7 @@ Item format: [MHz, mode, name, note, {options}]
            FPV                    - analog FPV video viewer (20 Msps)
            RID                    - drone Remote ID receiver (Bluetooth / Wi-Fi), to the map
            VIEW                   - spectrum/waterfall only
-           SENSOR SONDE ACARS LORA WXSAT EOT RAIL PTC TOLL FOB TRUNK CAM
+           SENSOR METER SONDE ACARS LORA WXSAT EOT RAIL PTC TOLL FOB TRUNK CAM
                                   - open that receiver's tab and start it on the frequency
            GPS                    - spectrum view of a satellite navigation signal
   options  bw    channel filter width, Hz
@@ -404,6 +404,14 @@ cat("Sensors", [
     [319.5, "SENSOR", "319.5 MHz security sensors (Interlogix/GE)", "", {"ext": "rtl_433"}],
     [906.875, "LORA", "Meshtastic LoRa (US default LongFast)", "Local meshes may use another slot"],
 ], "Opens the Sensors tab and decodes what it hears.")
+
+# ---------------------------------------------------------------------------
+cat("Utility meters", [
+    [912.6, "METER", "Itron ERT meters (SCM, SCM+, IDM): electric, gas, water", "Hop across 910-920 MHz; 912.6 MHz "
+     "is a common listening spot", {"ext": "rtlamr"}],
+    [912.38, "METER", "Neptune R900 water meters", "", {"ext": "rtlamr"}],
+    [915.0, "METER", "Utility meters, whole 910-920 MHz band", "Needs 12.5 Msps (HackRF)", {"ext": "rtlamr"}],
+], "Opens the Utility meters tab: unencrypted meter readings only; encrypted smart meters are only counted.")
 
 # ---------------------------------------------------------------------------
 cat("Video transmitters and hidden cameras", [

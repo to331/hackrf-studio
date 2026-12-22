@@ -89,6 +89,7 @@ TAB_NEEDS = {
     "sensors": (433.92e6, 433.92e6, 1e6),
     "sonde": (400e6, 406e6, 1e6),
     "acars": (129e6, 137e6, 1e6),
+    "meters": (910e6, 920e6, 1e6),         # utility meters: narrower radios listen around 912.6 MHz
     "camfinder": (2.4e9, 2.48e9, 16e6),   # Wi-Fi cameras and analog video need 20 Msps
 }
 

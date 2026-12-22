@@ -99,7 +99,7 @@ ss.append([])
 ss.append(["By mode", "Entries"])
 mode_hdr = band_hdr + 7
 modes = ["WFM", "NFM", "AM", "USB", "LSB", "CW", "ADSB", "AIS", "FPV", "RID", "VIEW",
-         "SENSOR", "SONDE", "ACARS", "LORA", "WXSAT", "EOT", "RAIL", "PTC", "TOLL", "FOB", "TRUNK", "CAM", "GPS"]
+         "SENSOR", "METER", "SONDE", "ACARS", "LORA", "WXSAT", "EOT", "RAIL", "PTC", "TOLL", "FOB", "TRUNK", "CAM", "GPS"]
 for j, m in enumerate(modes):
     rr = mode_hdr + 1 + j
     ss.append([m, f'=COUNTIF(Frequencies!$H$2:$H${last},A{rr})'])
@@ -139,7 +139,7 @@ lines = [
     ("Frequency (MHz): centre frequency to tune. Radio band and 1/4-wave antenna are formulas from it.", False),
     ("Range end / Scan step: filled for range entries; double-click one in the app and the Scanner sweeps the range.", False),
     ("Mode in app: WFM, NFM, AM, USB, LSB, CW (Morse); ADSB, AIS and RID (drone Remote ID) open the map; "
-     "FPV opens the analog video viewer; VIEW is spectrum/waterfall only. SENSOR, SONDE, ACARS, LORA, WXSAT, EOT, "
+     "FPV opens the analog video viewer; VIEW is spectrum/waterfall only. SENSOR, METER, SONDE, ACARS, LORA, WXSAT, EOT, "
      "RAIL, PTC, TOLL, FOB, TRUNK and CAM open that receiver's tab and start it on the frequency; GPS is a view.", False),
     ("Built-in decoder / tool: what HackRF Studio decodes there. FM decodes RDS, narrowband FM shows CTCSS/DCS/DTMF tones.", False),
     ("Other software: free programs that decode signals the app only shows (most work with HackRF).", False),

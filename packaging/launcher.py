@@ -23,6 +23,7 @@ def _setup_frozen_paths():
     cuda = os.path.join(base, "cuda")
     if os.path.isdir(cuda):
         os.environ["CUDA_PATH"] = cuda
+        os.environ.pop("CONDA_PREFIX", None)        # never the build machine's CUDA
         cbin = os.path.join(cuda, "bin")
         if hasattr(os, "add_dll_directory") and os.path.isdir(cbin):
             os.add_dll_directory(cbin)
@@ -190,6 +191,16 @@ def _self_test(out_path: str) -> int:
         assert len(imbe.ImbeDecoder().decode(imbe.silence_frame())) == 160
         return "trunk scanner, P25 voice, protocols: " + ", ".join(str(n) for n in names)
 
+    def meters():
+        from hackrf_studio.decoders import meters as M
+        msg = M.parse_scm(M.encode_scm(12345678, 7, 4321))
+        assert msg and msg["id"] == 12345678 and msg["consumption"] == 4321
+        assert M.parse_r900_digits(M.encode_r900(1524662813, 77))["consumption"] == 77
+        c, fs, _ch = M.plan_tuning([2e6, 10e6, 12.5e6])
+        assert (c, fs) == (915e6, 12.5e6), (c, fs)
+        M.MeterReceiver(fs, c, threaded=False).close()
+        return "utility meters (ERT SCM/SCM+/IDM, Neptune R900)"
+
     def sweep():
         from hackrf_studio.survey import find_hackrf_sweep
         p = find_hackrf_sweep()
@@ -218,6 +229,7 @@ def _self_test(out_path: str) -> int:
     check("0.6 features", v06)
     check("0.7 features", v07)
     check("0.8 trunk scanner", v08)
+    check("utility meters", meters)
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)

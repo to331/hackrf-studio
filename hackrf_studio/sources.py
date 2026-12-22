@@ -411,6 +411,7 @@ class SimulatedSource(IQSource):
        5800 and 1280 MHz  analog FPV video (test pattern)
        137.1 MHz  a Meteor-M weather satellite (LRPT test picture, looping)
        906.875 MHz  Meshtastic LongFast packets (a node near `adsb_home`: position, name, text)
+       911.8 / 912.38 / 913.4 / 917.2 MHz  utility meters (ERT SCM, R900, IDM, SCM+)
     The drone signals need the 20 Msps drone modes.
     """
 
@@ -646,10 +647,15 @@ class SimulatedSource(IQSource):
                 ("rail", 160.905e6, 12.0, 2.0, self._v07_burst("rail"), -50),
                 ("ptc", 220.5125e6, 2.0, 0.4, self._v07_burst("ptc"), -50),
                 ("toll", 915.75e6, 1.5, 0.2, self._v07_burst("toll"), -50),
-                ("fob433", 433.95e6, 7.0, 4.4, self._v07_burst("fob433"), -45)):
+                ("fob433", 433.95e6, 7.0, 4.4, self._v07_burst("fob433"), -45),
+                ("meter0", 911.80e6, 3.0, 0.4, self._meter_burst(0), -50),
+                ("meter1", 917.20e6, 5.0, 1.6, self._meter_burst(1), -52),
+                ("meter2", 913.40e6, 7.0, 2.5, self._meter_burst(2), -50),
+                ("meter3", 912.38e6, 4.0, 3.3, self._meter_burst(3), -48)):
             if self._in_band(f, fs):
                 try:
-                    x = self._add_bursts(x, t, n, fs, key, f, period, phase, make, amp, cache=key not in ("sonde", "acars"))
+                    x = self._add_bursts(x, t, n, fs, key, f, period, phase, make, amp,
+                                         cache=key not in ("sonde", "acars") and not key.startswith("meter"))
                 except Exception:
                     pass
         return x
@@ -668,6 +674,13 @@ class SimulatedSource(IQSource):
             if kind == "rail":
                 return railroad.sim_defect_call(fs_, k)
             return activity.sim_burst(fs_, kind, k)
+        return make
+
+    def _meter_burst(self, which: int):
+        """Utility meter packets (SCM, SCM+, IDM, R900) whose reading grows over time."""
+        def make(fs_: float, k: int):
+            from .decoders import meters
+            return meters.sim_burst(fs_, k, which)
         return make
 
     def _ism_burst(self, fs_: float, k: int):

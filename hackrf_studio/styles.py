@@ -28,6 +28,7 @@ class Style:
     readout_pt: int = 5             # extra points on the frequency readout
     font: str = ""                  # suggested font family ("" = system default)
     font_delta: int = 0             # suggested size change, in points
+    front: str = ""                 # vintage front panel finish: "chrome" / "aluminum" / "walnut"
 
 
 STYLES = [
@@ -47,6 +48,16 @@ STYLES = [
     Style("analog", "Analog", "Old receiver front panel: bevelled sections, round knob sliders, a big dial "
           "readout and the tabs along the bottom like band switches.",
           controls="right", freqs="left", tabs="south", readout_pt=14, font="Arial", font_delta=1),
+    Style("vintage_chrome", "Vintage chrome ('70s)",
+          "A '70s receiver: black faceplate with chrome trim, piano-key push buttons, a backlit amber tuning "
+          "dial and needle swing meters.",
+          controls="left", freqs="right", tabs="south", readout_pt=10, font="Arial", front="chrome"),
+    Style("vintage_aluminum", "Vintage brushed aluminum ('80s)",
+          "An '80s silver-face receiver: brushed aluminum panels, blue-lit meters and dial, black push keys.",
+          controls="left", freqs="right", tabs="south", readout_pt=10, font="Arial", front="aluminum"),
+    Style("vintage_walnut", "Vintage walnut ('70s hi-fi)",
+          "Silver and walnut: wood side cheeks, a warm cream dial and meters, chrome keys.",
+          controls="right", freqs="left", tabs="south", readout_pt=10, font="Georgia", front="walnut"),
 ]
 BY_KEY = {s.key: s for s in STYLES}
 DEFAULT = "standard"
@@ -224,7 +235,111 @@ QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:
 """
 
 
-_QSS = {"dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
+_CHROME = ("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #fbfbfb, stop:0.2 #a9a9a9, stop:0.42 #ffffff, "
+           "stop:0.6 #6a6a6a, stop:0.85 #dedede, stop:1 #8a8a8a)")
+_CHROME_IN = ("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #6a6a6a, stop:0.3 #bdbdbd, stop:0.7 #8d8d8d, "
+              "stop:1 #d6d6d6)")
+
+
+def _brushed_qss(base: str) -> str:
+    stops = []
+    for i in range(24):
+        d = ((i * 7919) % 17) - 8
+        r, g, b = (max(0, min(255, x + d)) for x in _rgb(base))
+        stops.append(f"stop:{i / 23:.3f} #{r:02x}{g:02x}{b:02x}")
+    return "qlineargradient(x1:0, y1:0, x2:0, y2:1, " + ", ".join(stops) + ")"
+
+
+def _piano(key_bg: str, key_fg: str, pressed_bg: str, lamp: str, border: str) -> str:
+    return f"""
+QPushButton#pianoKey {{ background: {key_bg}; color: {key_fg}; border: 1px solid {border}; border-radius: 2px;
+    border-bottom: 5px solid {border}; padding: 6px 8px 3px 8px; font-weight: bold; letter-spacing: 1px; }}
+QPushButton#pianoKey:checked {{ background: {pressed_bg}; border-bottom: 5px solid {lamp}; padding-top: 9px;
+    padding-bottom: 0px; }}
+QPushButton#pianoKey:pressed {{ background: {pressed_bg}; padding-top: 9px; padding-bottom: 0px; }}
+"""
+
+
+def _vintage_chrome(s: Skin) -> str:
+    plate = "#151515"
+    return f"""
+QMainWindow, QDockWidget > QWidget, QScrollArea > QWidget > QWidget {{ background: {plate}; }}
+QDockWidget::title {{ background: {_CHROME}; color: #111; padding: 4px; font-weight: bold; }}
+QGroupBox {{ border: 2px solid #9a9a9a; border-radius: 6px; margin-top: 16px; padding-top: 6px; background: #1d1d1d; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 1px 8px; color: #111; border-radius: 3px;
+    background: {_CHROME}; font-weight: bold; }}
+QGroupBox, QLabel, QCheckBox, QRadioButton {{ color: #e8e8e8; }}
+QPushButton, QToolButton {{ background: {_CHROME}; color: #111; border: 1px solid #3a3a3a; border-radius: 3px;
+    padding: 5px 10px; font-weight: bold; }}
+QPushButton:checked, QPushButton:pressed {{ background: {_CHROME_IN}; border-bottom: 3px solid #ffb347; }}
+QSlider::groove:horizontal {{ height: 5px; background: #050505; border: 1px solid #555; border-radius: 2px; }}
+QSlider::handle:horizontal {{ width: 22px; height: 22px; margin: -9px 0; border-radius: 11px; border: 1px solid #333;
+    background: qconicalgradient(cx:0.5, cy:0.5, angle:30, stop:0 #ffffff, stop:0.25 #8a8a8a, stop:0.5 #f0f0f0,
+        stop:0.75 #7a7a7a, stop:1 #ffffff); }}
+QTabBar::tab {{ background: {_CHROME}; color: #111; border: 1px solid #333; border-radius: 2px; padding: 6px 12px;
+    margin: 2px; font-weight: bold; }}
+QTabBar::tab:selected {{ background: {_CHROME_IN}; border-bottom: 3px solid #ffb347; }}
+QProgressBar {{ border: 2px solid #9a9a9a; border-radius: 3px; background: #050505; text-align: center; color: #ffd27a; }}
+QProgressBar::chunk {{ background: #ffb347; }}
+""" + _piano(_CHROME, "#111", _CHROME_IN, "#ffb347", "#2b2b2b")
+
+
+def _vintage_aluminum(s: Skin) -> str:
+    al = _brushed_qss("#c4c7cb")
+    al_dark = _brushed_qss("#a9adb2")
+    return f"""
+QMainWindow, QDockWidget > QWidget, QScrollArea > QWidget > QWidget {{ background: {al}; }}
+QDockWidget::title {{ background: {al_dark}; color: #111; padding: 4px; font-weight: bold; }}
+QGroupBox {{ border: 1px solid #7d8187; border-radius: 3px; margin-top: 16px; padding-top: 6px; background: {al}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 6px; color: #111; font-weight: bold;
+    letter-spacing: 1px; }}
+QGroupBox, QLabel, QCheckBox, QRadioButton {{ color: #141414; }}
+QPushButton, QToolButton {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3a3a3a, stop:1 #101010);
+    color: #e6e6e6; border: 1px solid #000; border-radius: 2px; padding: 5px 10px; font-weight: bold; }}
+QPushButton:checked, QPushButton:pressed {{ background: #000; border-bottom: 3px solid #3aa0ff; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: #0b1622; color: #9fd4ff; border: 1px solid #5c6066;
+    border-radius: 2px; padding: 2px 4px; }}
+QSlider::groove:horizontal {{ height: 4px; background: #5c6066; border-radius: 2px; }}
+QSlider::handle:horizontal {{ width: 14px; height: 24px; margin: -10px 0; border-radius: 2px; border: 1px solid #222;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f2f2f2, stop:0.5 #9ea2a7, stop:1 #e0e0e0); }}
+QTabBar::tab {{ background: {al_dark}; color: #111; border: 1px solid #7d8187; padding: 6px 12px; margin: 1px;
+    font-weight: bold; }}
+QTabBar::tab:selected {{ background: #101010; color: #9fd4ff; }}
+QProgressBar {{ border: 1px solid #5c6066; background: #06121f; color: #9fd4ff; text-align: center; }}
+QProgressBar::chunk {{ background: #3aa0ff; }}
+""" + _piano("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3c3c3c, stop:1 #0d0d0d)", "#e8e8e8", "#000000",
+             "#3aa0ff", "#000000")
+
+
+def _vintage_walnut(s: Skin) -> str:
+    wood = ("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5a3215, stop:0.15 #6b3d1a, stop:0.3 #4b2810, "
+            "stop:0.45 #734420, stop:0.6 #5a3215, stop:0.75 #6b3d1a, stop:0.9 #4b2810, stop:1 #734420)")
+    al = _brushed_qss("#d6cfc2")
+    return f"""
+QMainWindow {{ background: {wood}; }}
+QDockWidget > QWidget, QScrollArea > QWidget > QWidget {{ background: {al}; }}
+QDockWidget::title {{ background: {wood}; color: #f6ead0; padding: 5px; font-weight: bold; }}
+QGroupBox {{ border: 1px solid #8b7a5e; border-radius: 4px; margin-top: 16px; padding-top: 6px; background: {al}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 6px; color: #3b2410; font-weight: bold; }}
+QGroupBox, QLabel, QCheckBox, QRadioButton {{ color: #2b1a0c; }}
+QPushButton, QToolButton {{ background: {_CHROME}; color: #111; border: 1px solid #4b3a22; border-radius: 3px;
+    padding: 5px 10px; font-weight: bold; }}
+QPushButton:checked, QPushButton:pressed {{ background: {_CHROME_IN}; border-bottom: 3px solid #ffd88a; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: #1a120a; color: #ffe2a8; border: 1px solid #8b7a5e;
+    border-radius: 2px; padding: 2px 4px; }}
+QSlider::groove:horizontal {{ height: 5px; background: #3b2410; border-radius: 2px; }}
+QSlider::handle:horizontal {{ width: 22px; height: 22px; margin: -9px 0; border-radius: 11px; border: 1px solid #333;
+    background: qconicalgradient(cx:0.5, cy:0.5, angle:30, stop:0 #ffffff, stop:0.25 #8a8a8a, stop:0.5 #f0f0f0,
+        stop:0.75 #7a7a7a, stop:1 #ffffff); }}
+QTabBar::tab {{ background: {wood}; color: #f6ead0; border: 1px solid #2b1a0c; padding: 6px 12px; margin: 1px; }}
+QTabBar::tab:selected {{ background: {_CHROME}; color: #111; font-weight: bold; }}
+QProgressBar {{ border: 1px solid #8b7a5e; background: #1a120a; color: #ffe2a8; text-align: center; }}
+QProgressBar::chunk {{ background: #ffb347; }}
+""" + _piano(_CHROME, "#111", _CHROME_IN, "#ffd88a", "#4b3a22")
+
+
+_QSS = {"vintage_chrome": _vintage_chrome, "vintage_aluminum": _vintage_aluminum, "vintage_walnut": _vintage_walnut,
+"dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
         "analog": _analog}
 
 

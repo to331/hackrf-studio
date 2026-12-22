@@ -505,6 +505,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return ("ism", self.sensors.selected_frequency())
         if self._extra_kind == "acars":
             return ("acars", self.acars.selected_channels())
+        if self._extra_kind == "meters":
+            return ("meters",)
         if self._fpv_auto is not None:
             return ("fpv_auto",)
         if e.video is not None and self._video_hz is not None:
@@ -554,6 +556,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.start_sensors(mode[1])
             elif kind == "acars":
                 self.start_acars(mode[1])
+            elif kind == "meters":
+                self.start_meters()
             elif kind == "video":
                 self.start_video(mode[1])
             else:
@@ -681,6 +685,47 @@ class MainWindow(QtWidgets.QMainWindow):
             self.addDockWidget(area[st.freqs], fr)
         self.tabs.setTabPosition({"north": QtWidgets.QTabWidget.North, "south": QtWidgets.QTabWidget.South,
                                   "west": QtWidgets.QTabWidget.West}[st.tabs])
+        self._show_front_panel(st.front)
+
+    def _show_front_panel(self, finish: str):
+        """The vintage styles' dial, swing meters and push buttons across the top."""
+        if not finish:
+            if getattr(self, "front_dock", None) is not None:
+                self.front_dock.hide()
+            return
+        if getattr(self, "front_dock", None) is None:
+            from .vintage import FrontPanel
+            fp = FrontPanel()
+            grp = QtWidgets.QButtonGroup(self)
+            grp.setExclusive(True)
+            for m in ("WFM", "NFM", "AM", "USB", "LSB", "CW"):
+                fp.add_key(m, m, lambda _c=False, m=m: self.mode_combo.setCurrentText(m), group=grp)
+            fp.keys.addSpacing(18)
+            fp.add_key("mute", "MUTE", lambda c: self.mute.setChecked(c))
+            fp.add_key("power", "POWER", lambda c: self.start_btn.setChecked(c))
+            fp.keys.addStretch(1)
+            d = QtWidgets.QDockWidget("Front panel")
+            d.setObjectName("front_panel")
+            d.setFeatures(QtWidgets.QDockWidget.NoDockWidgetFeatures)
+            d.setTitleBarWidget(QtWidgets.QWidget())
+            d.setWidget(fp)
+            self.addDockWidget(QtCore.Qt.TopDockWidgetArea, d)
+            self.front_dock, self.front_panel = d, fp
+        self.front_panel.set_finish(finish)
+        self.front_dock.show()
+        self._sync_front_keys()
+
+    def _sync_front_keys(self):
+        fp = getattr(self, "front_panel", None)
+        if fp is None or not self.front_dock.isVisible():
+            return
+        b = fp.buttons
+        m = self.mode_combo.currentText()
+        if m in b:
+            b[m].setChecked(True)
+        for k, on in (("mute", self.mute.isChecked()), ("power", self.start_btn.isChecked())):
+            if b[k].isChecked() != on:
+                b[k].setChecked(on)
 
     def apply_look(self):
         """Skin colours, Text font/size and Style decoration, on every window and plot."""
@@ -1399,6 +1444,7 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda on: self.remote is not None and self.remote.set_allow_control(on))
         self.tabs.addTab(self.remote_view, "📱 Phone remote")
         self._build_v07_tabs()
+        self._build_meters_tab()
         if self.remote_view.autostart_enabled():
             QtCore.QTimer.singleShot(1500, lambda: self.remote_view.toggle.setChecked(True))
 
@@ -1466,6 +1512,34 @@ class MainWindow(QtWidgets.QMainWindow):
         self.history.saved.connect(lambda p: self.status(f"Saved {os.path.basename(p)}", 8000))
         self.tabs.addTab(self.history, "⏪ History")
         self._replay_dialogs = []
+
+    def _build_meters_tab(self):
+        from .decoders.meters import MeterTracker
+        from .meters_view import MetersView
+        self.meter_tracker = MeterTracker(os.path.join(self.dir_edit.text(), "Meters"))
+        self.meters = MetersView(self.meter_tracker, self.settings)
+        self.meters.startRequested.connect(self.start_meters)
+        self.meters.stopRequested.connect(lambda: self._stop_kind("meters", self.meters))
+        self.meters.bcdChanged.connect(
+            lambda on: self._extra_kind == "meters" and setattr(self.engine.extra, "r900_bcd", on))
+        self.tabs.insertTab(self.tabs.indexOf(self.sensors) + 1, self.meters, "🔌 Utility meters")
+
+    def start_meters(self):
+        from .decoders import meters
+        self.meter_tracker.log_dir = os.path.join(self.dir_edit.text(), "Meters")
+        center, fs, chans = meters.plan_tuning(self._rates())
+        bcd = self.meters.r900_bcd()
+        self._start_planned("meters", self.meters, center, fs, chans,
+                            lambda fs_, ch: meters.MeterReceiver(fs_, ch, r900_bcd=bcd), gains=(32, 30, False))
+        if self._extra_kind == "meters":
+            c = chans[0]
+            src = self.engine.source
+            if isinstance(src, FileSource):
+                fs, c = src.sample_rate, dict(c, lo=src.center_freq - 0.45 * src.sample_rate,
+                                              hi=src.center_freq + 0.45 * src.sample_rate)
+            self.meters.set_coverage(c["lo"], c["hi"], fs)
+            self.status(f"Listening for utility meters on {c['lo'] / 1e6:.1f}-{c['hi'] / 1e6:.1f} MHz. "
+                        "Most send every 10-60 s.", 10000)
 
     def _scan_location(self):
         f = self.aircraft.gps_fix()
@@ -1593,6 +1667,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if i >= 0:
                 self.sensors.band.setCurrentIndex(i)
             self.start_sensors(float(self.sensors.selected_frequency()))
+        elif m == "METER":
+            self.tabs.setCurrentWidget(self.meters)
+            self.start_meters()
         elif m == "SONDE":
             self.tabs.setCurrentWidget(self.sonde)
             band = "1680" if f > 1000e6 else "400"
@@ -1797,6 +1874,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     self.trunk_tracker.handle(m)
                 self.trunk_tracker.flush_log()
                 self.trunk.refresh(rx.stats())
+            elif kind == "meters":
+                for ev in rx.take_events():
+                    self.meter_tracker.handle(ev)
+                self.meters.refresh(rx.stats())
             elif kind in ("eot", "rail", "activity"):
                 tr = {"eot": self.eot_tracker, "rail": self.clip_tracker, "activity": self.act_tracker}[kind]
                 for ev in rx.take_events():
@@ -1952,7 +2033,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                               "acars": "ACARS", "p25": "P25 trunking",
                                               "trunkscan": "Trunk scanner", "ccfind": "Find control channels", "eot": "End-of-Train",
                                               "rail": "Railroad recorder",
-                                              "activity": "Activity monitor"}.get(kind, "This mode")):
+                                              "activity": "Activity monitor",
+                                              "meters": "Utility meters"}.get(kind, "This mode")):
             return None
         self._stop_other_modes("")
         self._stop_extra()
@@ -2015,12 +2097,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tscan.set_running(None)          # the engine is closed below (writes the last log rows)
         elif kind == "ccfind":
             self.tscan.set_finder(None)
-        elif kind in ("ism", "sonde", "acars", "p25", "eot", "rail", "activity"):
+        elif kind in ("ism", "sonde", "acars", "p25", "eot", "rail", "activity", "meters"):
             self._tick_v06()
             if kind == "p25":
                 self.trunk_tracker.flush_log(force=True)
             {"ism": self.sensors, "sonde": self.sonde, "acars": self.acars, "p25": self.trunk,
-             "eot": self.rail.eot, "rail": self.rail.channels, "activity": self.rail.activity}[kind].set_running(False)
+             "eot": self.rail.eot, "rail": self.rail.channels, "activity": self.rail.activity,
+             "meters": self.meters}[kind].set_running(False)
         if rx is not None:
             try:
                 rx.close()
@@ -2674,7 +2757,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rate_combo.setCurrentIndex(i if i >= 0 else self.rate_combo.count() - 1)
         self.rate_combo.blockSignals(False)
         tabs = {"fpv": self.fpv_view, "drones": self.drones_view, "weather": self.weather, "lora": self.lora,
-                "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars, "camfinder": self.camfinder}
+                "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars, "camfinder": self.camfinder,
+                "meters": self.meters}
         for key, w in tabs.items():
             i = self.tabs.indexOf(w)
             if i < 0:
@@ -3031,6 +3115,14 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.aircraft.heat_on and self._ticks % 15 == 0:
                 self.aircraft.heat_feed(spectra[-1], e.source.center_freq, e.source.sample_rate)
         self.meter.setValue(int(max(-120, min(0, e.signal_level_db))))
+        fp = getattr(self, "front_panel", None)
+        if fp is not None and self.front_dock.isVisible():
+            fp.show_signal(e.signal_level_db)
+            fp.show_audio(self.audio.last_rms if not self.mute.isChecked() else 0.0)
+            if e.source is not None:
+                fp.dial.set_freq(self.freq_box.value() * 1e6, e.source.sample_rate)
+            if self._ticks % 10 == 0:
+                self._sync_front_keys()
         self._auto_gain()
         self._check_drops()
         if e.overload:

@@ -17,7 +17,7 @@ from .dsp import MODES
 MY_GROUP = "My frequencies"
 SHORT_TOOL = {"RDS": "RDS", "TONES": "Tones", "CW": "Morse", "APRS": "APRS", "SAME": "SAME",
               "ADSB": "Map", "AIS": "Map", "FPV": "Video", "RID": "Map",
-              "SENSOR": "Sensors", "SONDE": "Balloons", "ACARS": "ACARS", "LORA": "LoRa", "WXSAT": "Satellite", "EOT": "EOT", "RAIL": "Rail rec", "PTC": "Activity", "TOLL": "Activity", "FOB": "Activity", "TRUNK": "Trunking", "CAM": "Cameras"}
+              "SENSOR": "Sensors", "METER": "Meters", "SONDE": "Balloons", "ACARS": "ACARS", "LORA": "LoRa", "WXSAT": "Satellite", "EOT": "EOT", "RAIL": "Rail rec", "PTC": "Activity", "TOLL": "Activity", "FOB": "Activity", "TRUNK": "Trunking", "CAM": "Cameras"}
 
 __all__ = ["Preset", "PresetsView", "MY_GROUP", "read_table", "user_database_path", "shipped_database"]
 
