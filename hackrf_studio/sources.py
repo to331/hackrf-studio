@@ -516,10 +516,12 @@ class SimulatedSource(IQSource):
        2402/2426/2480 MHz  a drone's Remote ID over Bluetooth, 2437 MHz the same over Wi-Fi
                    beacons (it flies circles near `adsb_home`; the pilot stands still)
        5800 and 1280 MHz  analog FPV video (test pattern)
+       5915 MHz  a smart traffic light (SPaT, MAP, a fire truck asking for green)
+       2410 MHz  wireless road sensors (802.15.4)
        137.1 MHz  a Meteor-M weather satellite (LRPT test picture, looping)
        906.875 MHz  Meshtastic LongFast packets (a node near `adsb_home`: position, name, text)
        911.8 / 912.38 / 913.4 / 917.2 MHz  utility meters (ERT SCM, R900, IDM, SCM+)
-    The drone signals need the 20 Msps drone modes.
+    The drone and roadside signals need the 20 Msps modes.
     """
 
     name = "Simulator"
@@ -592,6 +594,7 @@ class SimulatedSource(IQSource):
         x = self._extras(x, t, n, fs)
         x = self._drones(x, t, n, fs)
         x = self._sat_and_lora(x, t, n, fs)
+        x = self._roadside(x, t, n, fs)
         self.t += n / fs
         return x.astype(np.complex64)
 
@@ -746,6 +749,16 @@ class SimulatedSource(IQSource):
         raw = M.build_packet(node, 0xFFFFFFFF, 0x1000 + k, port, pl)
         pre = M.PRESETS["LongFast"]
         return lora.lora_modulate(raw, fs_, pre["sf"], pre["bw"], pre.get("cr", 1), sync_word=0x2B)
+
+    def _roadside(self, x, t, n, fs):
+        """A smart traffic light on 5915 MHz and road sensors on 2.4 GHz channel 12 (20 Msps only)."""
+        if fs != 20e6:
+            return x
+        from . import roadside as R
+        t0 = time.time() - self.t
+        x = self._add_bursts(x, t, n, fs, "v2x", 5915e6, 0.1, 0.02,
+                             lambda _fs, k: R.sim_burst(k, t0 + 0.1 * k, self.adsb_home), -35, cache=False)
+        return self._add_bursts(x, t, n, fs, "zigbee", 2410e6, 0.7, 0.3, lambda _fs, k: R.sim_zigbee(k), -45, cache=False)
 
     def _sat_and_lora(self, x, t, n, fs):
         off = self.LRPT_FREQ - self.center_freq

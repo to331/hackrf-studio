@@ -166,3 +166,84 @@ def time_left(light: dict) -> str:
     if hi is None or hi <= lo + 0.5:
         return f"{lo:.0f} s" if hi is not None else f"at least {lo:.0f} s"
     return f"{lo:.0f} to {hi:.0f} s"
+
+
+# ======================================================================================
+# Made-up traffic light and road sensors for the simulator
+# ======================================================================================
+_CYCLE = [("a", "protected-Movement-Allowed", 18.0), ("a", "protected-clearance", 4.0), ("-", "", 2.0),
+          ("b", "protected-Movement-Allowed", 14.0), ("b", "protected-clearance", 4.0), ("-", "", 2.0)]
+SIM_NAME = "SIM Main St & 1st Ave"
+
+
+def _sim_state(which: str, t: float) -> tuple[str, float]:
+    """(phase, seconds until it changes) of direction a or b at time t."""
+    total = sum(c[2] for c in _CYCLE)
+    t, at, steps = t % total, 0.0, []
+    for k in range(2):
+        for who, phase, dur in _CYCLE:
+            steps.append((at, at + dur, phase if who == which else "stop-And-Remain"))
+            at += dur
+    i = next(i for i, s in enumerate(steps) if s[0] <= t < s[1])
+    end = steps[i][1]
+    for s in steps[i + 1:]:
+        if s[2] != steps[i][2]:
+            break
+        end = s[1]
+    return steps[i][2], end - t
+
+
+def sim_message(k: int, wall: float, home: tuple[float, float]) -> bytes:
+    """MessageFrame number k (ten a second): SPaT, once a second the MAP, now and then a fire truck's
+    request and the light's answer."""
+    ref = {"region": 0, "id": 4711}
+    tenths = (wall % 3600) * 10
+    moy = int((time.gmtime(wall).tm_yday - 1) * 1440 + wall % 86400 // 60)
+    fire = 100 <= k % 400 < 200
+    if k % 10 == 9:
+        def lane(i, dx, dy, group, turns, kind="vehicle"):
+            return {"laneID": i, "laneAttributes": {"directionalUse": {"ingressPath"}, "sharedWith": set(),
+                                                    "laneType": (kind, set())},
+                    "nodeList": ("nodes", [{"delta": ("xy4", {"x": dx // 5, "y": dy // 5})}, {"delta": ("xy6", {"x": dx, "y": dy})}]),
+                    "connectsTo": [{"connectingLane": {"lane": 20 + i, "maneuver": turns}, "signalGroup": group}]}
+        return J.encode(18, {"msgIssueRevision": 1, "intersections": [{
+            "name": SIM_NAME, "id": ref, "revision": 1, "laneWidth": 330,
+            "refPoint": {"lat": round((home[0] + 0.004) * 1e7), "long": round((home[1] - 0.004) * 1e7)},
+            "laneSet": [lane(1, 300, -5000, 2, {"straight", "right"}), lane(2, -300, 5000, 6, {"straight", "right"}),
+                        lane(3, -5000, -300, 4, {"left", "straight"}), lane(4, 5000, 300, 8, {"left", "straight"})]}]})
+    if fire and k % 10 == 4:
+        return J.encode(29, {"second": int(wall % 60 * 1000), "requests": [{"request": {
+            "id": ref, "requestID": 7, "requestType": "request", "inBoundLane": ("lane", 1)}}],
+            "requestor": {"id": ("entityID", b"SIM1"), "type": {"role": "fire"}}})
+    if fire and k % 10 == 5:
+        return J.encode(30, {"second": int(wall % 60 * 1000), "status": [{"sequenceNumber": 1, "id": ref, "sigStatus": [{
+            "requester": {"id": ("entityID", b"SIM1"), "request": 7, "sequenceNumber": 1, "role": "fire"},
+            "inboundOn": ("lane", 1), "status": "processing" if k % 400 < 120 else "granted"}]}]})
+    states = []
+    for groups, which in (((2, 6), "a"), ((4, 8), "b")):
+        phase, left = _sim_state(which, wall)
+        mark = int(tenths + left * 10) % 36000
+        for g in groups:
+            states.append({"signalGroup": g, "state-time-speed": [{"eventState": phase, "timing": {
+                "minEndTime": mark, "maxEndTime": mark}}]})
+    return J.encode(19, {"intersections": [{
+        "name": SIM_NAME, "id": ref, "revision": k % 128, "moy": moy, "timeStamp": int(wall % 60 * 1000),
+        "status": {"preemptIsActive"} if 120 <= k % 400 < 200 else set(), "states": states}]})
+
+
+def sim_burst(k: int, wall: float, home: tuple[float, float]):
+    """The radio burst that carries sim_message(k)."""
+    from .decoders import cv2x as C
+    mac = C.build_mac(J.wrap_unsecured(sim_message(k, wall, home)), sn=k)
+    for l, mcs in ((2, 5), (3, 7), (5, 7), (8, 9)):
+        q, i = C.mcs_params(mcs)
+        if len(mac) <= C.TBS[i, C._fft_blocks(l * 10 - 2) - 1] // 8:
+            return C.modulate_subframe(mac, channel=1, l=l, mcs=mcs, ssf=k % 10, shift=3 * (k % 4))
+    raise ValueError("message too long for one burst")
+
+
+def sim_zigbee(k: int):
+    from .decoders import zigbee as Z
+    src = (0x0101, 0x0102, 0x0207)[k % 3]
+    return Z.modulate((0x8841).to_bytes(2, "little") + bytes([k & 255]) + (0x51A0).to_bytes(2, "little") + b"\x00\x00"
+                      + src.to_bytes(2, "little") + b"SIM road sensor")
