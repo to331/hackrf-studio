@@ -442,7 +442,7 @@
     ],
     [
      131.55,
-     "AM",
+     "ACARS",
      "ACARS (primary US)",
      "Aircraft text messages; sounds like buzzing",
      {
@@ -451,7 +451,7 @@
     ],
     [
      130.025,
-     "AM",
+     "ACARS",
      "ACARS (secondary US)",
      "",
      {
@@ -460,7 +460,7 @@
     ],
     [
      129.125,
-     "AM",
+     "ACARS",
      "ACARS",
      "",
      {
@@ -469,7 +469,7 @@
     ],
     [
      130.425,
-     "AM",
+     "ACARS",
      "ACARS",
      "",
      {
@@ -478,7 +478,7 @@
     ],
     [
      130.45,
-     "AM",
+     "ACARS",
      "ACARS",
      "",
      {
@@ -487,7 +487,7 @@
     ],
     [
      131.125,
-     "AM",
+     "ACARS",
      "ACARS",
      "",
      {
@@ -744,38 +744,31 @@
      }
     ],
     [
-     400.0,
-     "NFM",
-     "Weather balloons (radiosondes, scan 400-406)",
-     "Launched twice a day from NWS sites",
+     403.0,
+     "SONDE",
+     "Weather balloons: search 400-406 MHz",
+     "Launched about 5-6 AM and 5-6 PM Central",
      {
-      "to": 406.0,
-      "step": 10,
-      "bw": 25000,
       "ext": "radiosonde_auto_rx, SondeHub"
      }
     ],
     [
      1680.0,
-     "VIEW",
+     "SONDE",
      "Weather balloons 1680 MHz (some NWS sites)",
-     "",
-     {
-      "rate": 4000000.0
-     }
+     ""
     ],
     [
-     137.9,
-     "VIEW",
-     "Meteor-M N2-3 / N2-4 weather satellites (LRPT)",
+     137.1,
+     "WXSAT",
+     "Meteor-M2-4 weather satellite pictures (LRPT)",
      "Satellite passes only",
      {
-      "rate": 2000000.0,
       "ext": "SatDump"
      }
     ],
     [
-     137.1,
+     137.9,
      "VIEW",
      "Meteor-M LRPT (alternate frequency)",
      "",
@@ -2780,7 +2773,7 @@
     ],
     [
      1575.42,
-     "VIEW",
+     "GPS",
      "GPS L1 / Galileo E1",
      "Below the noise; you'll see nothing obvious",
      {
@@ -2790,7 +2783,7 @@
     ],
     [
      1227.6,
-     "VIEW",
+     "GPS",
      "GPS L2",
      "",
      {
@@ -2799,7 +2792,7 @@
     ],
     [
      1176.45,
-     "VIEW",
+     "GPS",
      "GPS L5 / Galileo E5a",
      "",
      {
@@ -2808,7 +2801,7 @@
     ],
     [
      1602.0,
-     "VIEW",
+     "GPS",
      "GLONASS L1",
      "",
      {
@@ -2817,7 +2810,7 @@
     ],
     [
      1561.098,
-     "VIEW",
+     "GPS",
      "BeiDou B1I",
      "",
      {
@@ -3147,7 +3140,7 @@
   },
   {
    "name": "Railroad",
-   "note": "Road and yard channels differ by railroad and subdivision; the scan finds the active ones near you.",
+   "note": "Road and yard channels differ by railroad and subdivision; double-click a channel to record its traffic, or use the scan to find the active ones near you. Labels marked 'common' are only typical, not guaranteed.",
    "items": [
     [
      160.215,
@@ -3160,21 +3153,9 @@
      }
     ],
     [
-     160.215,
-     "NFM",
-     "AAR ch 07 (rail band start)",
-     ""
-    ],
-    [
-     161.565,
-     "NFM",
-     "AAR ch 97 (rail band end)",
-     ""
-    ],
-    [
      457.9375,
-     "NFM",
-     "End-of-train device (EOT)",
+     "EOT",
+     "End-of-Train device (EOT): brake pressure, motion",
      "1200 baud data bursts",
      {
       "ext": "SoftEOT, pyEOT"
@@ -3182,11 +3163,779 @@
     ],
     [
      452.9375,
-     "NFM",
-     "Head-of-train device (HOT)",
+     "EOT",
+     "Head-of-Train device (HOT): locomotive commands",
      "",
      {
       "ext": "SoftEOT, pyEOT"
+     }
+    ],
+    [
+     220.5125,
+     "PTC",
+     "PTC (Positive Train Control) 220-222 MHz activity",
+     "Data only: shows when it transmits"
+    ],
+    [
+     160.215,
+     "RAIL",
+     "AAR 07",
+     "Records each transmission (defect detectors announce here)"
+    ],
+    [
+     160.23,
+     "RAIL",
+     "AAR 08 (BNSF/UP road, common)",
+     ""
+    ],
+    [
+     160.245,
+     "RAIL",
+     "AAR 09",
+     ""
+    ],
+    [
+     160.26,
+     "RAIL",
+     "AAR 10",
+     ""
+    ],
+    [
+     160.275,
+     "RAIL",
+     "AAR 11",
+     ""
+    ],
+    [
+     160.29,
+     "RAIL",
+     "AAR 12",
+     ""
+    ],
+    [
+     160.305,
+     "RAIL",
+     "AAR 13",
+     ""
+    ],
+    [
+     160.32,
+     "RAIL",
+     "AAR 14",
+     ""
+    ],
+    [
+     160.335,
+     "RAIL",
+     "AAR 15",
+     ""
+    ],
+    [
+     160.35,
+     "RAIL",
+     "AAR 16 (common yard)",
+     ""
+    ],
+    [
+     160.365,
+     "RAIL",
+     "AAR 17",
+     ""
+    ],
+    [
+     160.38,
+     "RAIL",
+     "AAR 18",
+     ""
+    ],
+    [
+     160.395,
+     "RAIL",
+     "AAR 19",
+     ""
+    ],
+    [
+     160.41,
+     "RAIL",
+     "AAR 20",
+     ""
+    ],
+    [
+     160.425,
+     "RAIL",
+     "AAR 21",
+     ""
+    ],
+    [
+     160.44,
+     "RAIL",
+     "AAR 22",
+     ""
+    ],
+    [
+     160.455,
+     "RAIL",
+     "AAR 23",
+     ""
+    ],
+    [
+     160.47,
+     "RAIL",
+     "AAR 24",
+     ""
+    ],
+    [
+     160.485,
+     "RAIL",
+     "AAR 25",
+     ""
+    ],
+    [
+     160.5,
+     "RAIL",
+     "AAR 26",
+     ""
+    ],
+    [
+     160.515,
+     "RAIL",
+     "AAR 27",
+     ""
+    ],
+    [
+     160.53,
+     "RAIL",
+     "AAR 28",
+     ""
+    ],
+    [
+     160.545,
+     "RAIL",
+     "AAR 29",
+     ""
+    ],
+    [
+     160.56,
+     "RAIL",
+     "AAR 30",
+     ""
+    ],
+    [
+     160.575,
+     "RAIL",
+     "AAR 31",
+     ""
+    ],
+    [
+     160.59,
+     "RAIL",
+     "AAR 32 (common road)",
+     ""
+    ],
+    [
+     160.605,
+     "RAIL",
+     "AAR 33",
+     ""
+    ],
+    [
+     160.62,
+     "RAIL",
+     "AAR 34",
+     ""
+    ],
+    [
+     160.635,
+     "RAIL",
+     "AAR 35",
+     ""
+    ],
+    [
+     160.65,
+     "RAIL",
+     "AAR 36 (common road)",
+     ""
+    ],
+    [
+     160.665,
+     "RAIL",
+     "AAR 37",
+     ""
+    ],
+    [
+     160.68,
+     "RAIL",
+     "AAR 38",
+     ""
+    ],
+    [
+     160.695,
+     "RAIL",
+     "AAR 39",
+     ""
+    ],
+    [
+     160.71,
+     "RAIL",
+     "AAR 40",
+     ""
+    ],
+    [
+     160.725,
+     "RAIL",
+     "AAR 41",
+     ""
+    ],
+    [
+     160.74,
+     "RAIL",
+     "AAR 42",
+     ""
+    ],
+    [
+     160.755,
+     "RAIL",
+     "AAR 43",
+     ""
+    ],
+    [
+     160.77,
+     "RAIL",
+     "AAR 44",
+     ""
+    ],
+    [
+     160.785,
+     "RAIL",
+     "AAR 45",
+     ""
+    ],
+    [
+     160.8,
+     "RAIL",
+     "AAR 46 (common road)",
+     ""
+    ],
+    [
+     160.815,
+     "RAIL",
+     "AAR 47",
+     ""
+    ],
+    [
+     160.83,
+     "RAIL",
+     "AAR 48",
+     ""
+    ],
+    [
+     160.845,
+     "RAIL",
+     "AAR 49",
+     ""
+    ],
+    [
+     160.86,
+     "RAIL",
+     "AAR 50",
+     ""
+    ],
+    [
+     160.875,
+     "RAIL",
+     "AAR 51",
+     ""
+    ],
+    [
+     160.89,
+     "RAIL",
+     "AAR 52 (common road)",
+     ""
+    ],
+    [
+     160.905,
+     "RAIL",
+     "AAR 53",
+     ""
+    ],
+    [
+     160.92,
+     "RAIL",
+     "AAR 54 (common road)",
+     ""
+    ],
+    [
+     160.935,
+     "RAIL",
+     "AAR 55",
+     ""
+    ],
+    [
+     160.95,
+     "RAIL",
+     "AAR 56",
+     ""
+    ],
+    [
+     160.965,
+     "RAIL",
+     "AAR 57",
+     ""
+    ],
+    [
+     160.98,
+     "RAIL",
+     "AAR 58",
+     ""
+    ],
+    [
+     160.995,
+     "RAIL",
+     "AAR 59",
+     ""
+    ],
+    [
+     161.01,
+     "RAIL",
+     "AAR 60 (common road)",
+     ""
+    ],
+    [
+     161.025,
+     "RAIL",
+     "AAR 61",
+     ""
+    ],
+    [
+     161.04,
+     "RAIL",
+     "AAR 62",
+     ""
+    ],
+    [
+     161.055,
+     "RAIL",
+     "AAR 63",
+     ""
+    ],
+    [
+     161.07,
+     "RAIL",
+     "AAR 64 (common road)",
+     ""
+    ],
+    [
+     161.085,
+     "RAIL",
+     "AAR 65",
+     ""
+    ],
+    [
+     161.1,
+     "RAIL",
+     "AAR 66 (common road)",
+     ""
+    ],
+    [
+     161.115,
+     "RAIL",
+     "AAR 67",
+     ""
+    ],
+    [
+     161.13,
+     "RAIL",
+     "AAR 68",
+     ""
+    ],
+    [
+     161.145,
+     "RAIL",
+     "AAR 69",
+     ""
+    ],
+    [
+     161.16,
+     "RAIL",
+     "AAR 70",
+     ""
+    ],
+    [
+     161.175,
+     "RAIL",
+     "AAR 71",
+     ""
+    ],
+    [
+     161.19,
+     "RAIL",
+     "AAR 72",
+     ""
+    ],
+    [
+     161.205,
+     "RAIL",
+     "AAR 73",
+     ""
+    ],
+    [
+     161.22,
+     "RAIL",
+     "AAR 74 (common road)",
+     ""
+    ],
+    [
+     161.235,
+     "RAIL",
+     "AAR 75",
+     ""
+    ],
+    [
+     161.25,
+     "RAIL",
+     "AAR 76",
+     ""
+    ],
+    [
+     161.265,
+     "RAIL",
+     "AAR 77",
+     ""
+    ],
+    [
+     161.28,
+     "RAIL",
+     "AAR 78",
+     ""
+    ],
+    [
+     161.295,
+     "RAIL",
+     "AAR 79",
+     ""
+    ],
+    [
+     161.31,
+     "RAIL",
+     "AAR 80",
+     ""
+    ],
+    [
+     161.325,
+     "RAIL",
+     "AAR 81",
+     ""
+    ],
+    [
+     161.34,
+     "RAIL",
+     "AAR 82 (common road)",
+     ""
+    ],
+    [
+     161.355,
+     "RAIL",
+     "AAR 83",
+     ""
+    ],
+    [
+     161.37,
+     "RAIL",
+     "AAR 84",
+     ""
+    ],
+    [
+     161.385,
+     "RAIL",
+     "AAR 85",
+     ""
+    ],
+    [
+     161.4,
+     "RAIL",
+     "AAR 86",
+     ""
+    ],
+    [
+     161.415,
+     "RAIL",
+     "AAR 87",
+     ""
+    ],
+    [
+     161.43,
+     "RAIL",
+     "AAR 88",
+     ""
+    ],
+    [
+     161.445,
+     "RAIL",
+     "AAR 89",
+     ""
+    ],
+    [
+     161.46,
+     "RAIL",
+     "AAR 90",
+     ""
+    ],
+    [
+     161.475,
+     "RAIL",
+     "AAR 91",
+     ""
+    ],
+    [
+     161.49,
+     "RAIL",
+     "AAR 92",
+     ""
+    ],
+    [
+     161.505,
+     "RAIL",
+     "AAR 93",
+     ""
+    ],
+    [
+     161.52,
+     "RAIL",
+     "AAR 94",
+     ""
+    ],
+    [
+     161.535,
+     "RAIL",
+     "AAR 95",
+     ""
+    ],
+    [
+     161.55,
+     "RAIL",
+     "AAR 96 (common defect detector)",
+     ""
+    ],
+    [
+     161.565,
+     "RAIL",
+     "AAR 97",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Vehicles",
+   "note": "Cars and roads. Receive-only: the app never keeps fob codes or toll tag IDs.",
+   "items": [
+    [
+     315.0,
+     "SENSOR",
+     "Tire pressure sensors (TPMS), US cars 315 MHz",
+     "Sent while driving; parked cars rarely",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     433.92,
+     "SENSOR",
+     "Tire pressure sensors (TPMS), 433.92 MHz (EU cars, some US)",
+     "",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     315.0,
+     "FOB",
+     "Key fob presses 315 MHz (US cars, garage doors)",
+     "Shows only that a fob was pressed"
+    ],
+    [
+     433.92,
+     "FOB",
+     "Key fob presses 433.92 MHz",
+     "Shows only that a fob was pressed"
+    ],
+    [
+     915.75,
+     "TOLL",
+     "Toll tag readers (E-ZPass, I-PASS) 915 MHz",
+     "Activity only, never tag IDs"
+    ],
+    [
+     457.9375,
+     "EOT",
+     "Train End-of-Train device (at crossings)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "Sensors",
+   "note": "Opens the Sensors tab and decodes what it hears.",
+   "items": [
+    [
+     433.92,
+     "SENSOR",
+     "433.92 MHz weather stations, thermometers, sensors",
+     "Most send every 15-60 s",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     915.0,
+     "SENSOR",
+     "915 MHz weather stations (Ambient, La Crosse)",
+     "",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     315.0,
+     "SENSOR",
+     "315 MHz sensors and TPMS",
+     "",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     345.0,
+     "SENSOR",
+     "345 MHz home security sensors (Honeywell)",
+     "",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     319.5,
+     "SENSOR",
+     "319.5 MHz security sensors (Interlogix/GE)",
+     "",
+     {
+      "ext": "rtl_433"
+     }
+    ],
+    [
+     906.875,
+     "LORA",
+     "Meshtastic LoRa (US default LongFast)",
+     "Local meshes may use another slot"
+    ]
+   ]
+  },
+  {
+   "name": "Video transmitters and hidden cameras",
+   "note": "Analog video opens the video viewer; the camera finder lists cameras on Wi-Fi too (detection only).",
+   "items": [
+    [
+     2437.0,
+     "CAM",
+     "Camera finder: video transmitters + Wi-Fi cameras",
+     "Sweeps 900 MHz, 1.2, 2.4 and 5.8 GHz"
+    ],
+    [
+     910.0,
+     "FPV",
+     "900 MHz analog video transmitter",
+     "Old wireless cameras"
+    ],
+    [
+     1280.0,
+     "FPV",
+     "1.2 GHz analog video transmitter (1280 MHz)",
+     ""
+    ],
+    [
+     1240.0,
+     "FPV",
+     "1.2 GHz analog video transmitter (1240 MHz)",
+     ""
+    ],
+    [
+     2414.0,
+     "FPV",
+     "2.4 GHz analog wireless camera (ch 1, 2414 MHz)",
+     "Old 4-channel cameras"
+    ],
+    [
+     2432.0,
+     "FPV",
+     "2.4 GHz analog wireless camera (ch 2, 2432 MHz)",
+     ""
+    ],
+    [
+     2450.0,
+     "FPV",
+     "2.4 GHz analog wireless camera (ch 3, 2450 MHz)",
+     ""
+    ],
+    [
+     2468.0,
+     "FPV",
+     "2.4 GHz analog wireless camera (ch 4, 2468 MHz)",
+     ""
+    ],
+    [
+     5800.0,
+     "FPV",
+     "5.8 GHz analog video (5800 MHz)",
+     "FPV drones and spy cams"
+    ]
+   ]
+  },
+  {
+   "name": "Trunked radio bands",
+   "note": "Your county's control channels are on RadioReference.com; add them in the Trunking or Trunk scanner tab.",
+   "items": [
+    [
+     155.0,
+     "VIEW",
+     "VHF public safety (150-174 MHz)",
+     "Use the Trunk scanner's 'Find control channels'",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     460.0,
+     "VIEW",
+     "UHF public safety (450-470 MHz)",
+     "",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     770.0,
+     "VIEW",
+     "700 MHz public safety (763-776 MHz)",
+     "P25 systems",
+     {
+      "rate": 16000000.0
+     }
+    ],
+    [
+     860.0,
+     "VIEW",
+     "800 MHz trunking (851-869 MHz)",
+     "P25, SmartNet, EDACS",
+     {
+      "rate": 20000000.0
+     }
+    ],
+    [
+     937.5,
+     "VIEW",
+     "900 MHz trunking (935-940 MHz)",
+     "",
+     {
+      "rate": 10000000.0
      }
     ]
    ]
@@ -3198,7 +3947,7 @@
     [
      315.0,
      "AM",
-     "315 MHz key fobs, garage doors, TPMS (US)",
+     "315 MHz key fobs, garage doors, TPMS (US): listen",
      "Short bursts",
      {
       "bw": 15000,
@@ -3208,7 +3957,7 @@
     [
      433.92,
      "AM",
-     "433.92 MHz weather stations, sensors",
+     "433.92 MHz weather stations, sensors: listen",
      "",
      {
       "bw": 15000,
@@ -3257,12 +4006,9 @@
     ],
     [
      906.875,
-     "VIEW",
+     "LORA",
      "Meshtastic LoRa (US default LongFast)",
-     "Local meshes may use another slot",
-     {
-      "rate": 2000000.0
-     }
+     "Local meshes may use another slot"
     ],
     [
      904.6,

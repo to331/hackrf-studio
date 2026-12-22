@@ -10,6 +10,9 @@ Item format: [MHz, mode, name, note, {options}]
            FPV                    - analog FPV video viewer (20 Msps)
            RID                    - drone Remote ID receiver (Bluetooth / Wi-Fi), to the map
            VIEW                   - spectrum/waterfall only
+           SENSOR SONDE ACARS LORA WXSAT EOT RAIL PTC TOLL FOB TRUNK CAM
+                                  - open that receiver's tab and start it on the frequency
+           GPS                    - spectrum view of a satellite navigation signal
   options  bw    channel filter width, Hz
            rate  sample rate to use, samples/s
            to    makes the entry a range: scan from MHz to `to` MHz ...
@@ -100,12 +103,12 @@ cat("Aircraft and aviation", [
     [122.9, "AM", "MULTICOM", "Airports with no tower, FSS or UNICOM; SAR"],
     [122.925, "AM", "MULTICOM (forestry, firefighting)", ""],
     [122.2, "AM", "Flight Service Station (common)", ""],
-    [131.55, "AM", "ACARS (primary US)", "Aircraft text messages; sounds like buzzing", {"ext": "acarsdec, airframes.io"}],
-    [130.025, "AM", "ACARS (secondary US)", "", {"ext": "acarsdec"}],
-    [129.125, "AM", "ACARS", "", {"ext": "acarsdec"}],
-    [130.425, "AM", "ACARS", "", {"ext": "acarsdec"}],
-    [130.45, "AM", "ACARS", "", {"ext": "acarsdec"}],
-    [131.125, "AM", "ACARS", "", {"ext": "acarsdec"}],
+    [131.55, "ACARS", "ACARS (primary US)", "Aircraft text messages; sounds like buzzing", {"ext": "acarsdec, airframes.io"}],
+    [130.025, "ACARS", "ACARS (secondary US)", "", {"ext": "acarsdec"}],
+    [129.125, "ACARS", "ACARS", "", {"ext": "acarsdec"}],
+    [130.425, "ACARS", "ACARS", "", {"ext": "acarsdec"}],
+    [130.45, "ACARS", "ACARS", "", {"ext": "acarsdec"}],
+    [131.125, "ACARS", "ACARS", "", {"ext": "acarsdec"}],
     [136.975, "VIEW", "VDL Mode 2 (common signalling channel)", "Digital aircraft data", {"rate": 2e6, "ext": "dumpvdl2"}],
     [136.65, "VIEW", "VDL Mode 2", "", {"rate": 2e6, "ext": "dumpvdl2"}],
     [136.725, "VIEW", "VDL Mode 2", "", {"rate": 2e6, "ext": "dumpvdl2"}],
@@ -137,11 +140,11 @@ noaa = [(162.55, 1), (162.4, 2), (162.475, 3), (162.425, 4), (162.45, 5), (162.5
 cat("Weather", [
     *[[f, "NFM", f"NOAA Weather Radio WX{n}", "Decodes SAME alert headers" if n == 1 else "", {"dec": "SAME"}]
       for f, n in sorted(noaa)],
-    rng(400.0, 406.0, 10, "NFM", "Weather balloons (radiosondes, scan 400-406)", "Launched twice a day from NWS sites",
-        bw=25000, ext="radiosonde_auto_rx, SondeHub"),
-    [1680.0, "VIEW", "Weather balloons 1680 MHz (some NWS sites)", "", {"rate": 4e6}],
-    [137.9, "VIEW", "Meteor-M N2-3 / N2-4 weather satellites (LRPT)", "Satellite passes only", {"rate": 2e6, "ext": "SatDump"}],
-    [137.1, "VIEW", "Meteor-M LRPT (alternate frequency)", "", {"rate": 2e6, "ext": "SatDump"}],
+    [403.0, "SONDE", "Weather balloons: search 400-406 MHz", "Launched about 5-6 AM and 5-6 PM Central",
+     {"ext": "radiosonde_auto_rx, SondeHub"}],
+    [1680.0, "SONDE", "Weather balloons 1680 MHz (some NWS sites)", ""],
+    [137.1, "WXSAT", "Meteor-M2-4 weather satellite pictures (LRPT)", "Satellite passes only", {"ext": "SatDump"}],
+    [137.9, "VIEW", "Meteor-M LRPT (alternate frequency)", "", {"rate": 2e6, "ext": "SatDump"}],
     [1694.1, "VIEW", "GOES weather satellite HRIT", "Needs a dish and LNA", {"rate": 2e6, "ext": "SatDump, goestools"}],
     [1686.6, "VIEW", "GOES-R GRB", "Needs a big dish", {"rate": 20e6, "ext": "SatDump"}],
     [401.9, "VIEW", "GOES data collection platforms (uplinks)", "River gauges and weather stations reporting", {"rate": 2e6}],
@@ -316,11 +319,11 @@ cat("Satellites and space", [
     [145.96, "NFM", "AO-91 FM satellite downlink", "Only in sunlight (dead battery)"],
     [137.5, "VIEW", "ORBCOMM satellites (137.2-137.8)", "", {"rate": 2e6}],
     [1420.405751, "VIEW", "Hydrogen line (radio astronomy)", "Needs dish + LNA", {"rate": 2e6}],
-    [1575.42, "VIEW", "GPS L1 / Galileo E1", "Below the noise; you'll see nothing obvious", {"rate": 4e6, "ext": "GNSS-SDR"}],
-    [1227.6, "VIEW", "GPS L2", "", {"rate": 4e6}],
-    [1176.45, "VIEW", "GPS L5 / Galileo E5a", "", {"rate": 20e6}],
-    [1602.0, "VIEW", "GLONASS L1", "", {"rate": 10e6}],
-    [1561.098, "VIEW", "BeiDou B1I", "", {"rate": 4e6}],
+    [1575.42, "GPS", "GPS L1 / Galileo E1", "Below the noise; you'll see nothing obvious", {"rate": 4e6, "ext": "GNSS-SDR"}],
+    [1227.6, "GPS", "GPS L2", "", {"rate": 4e6}],
+    [1176.45, "GPS", "GPS L5 / Galileo E5a", "", {"rate": 20e6}],
+    [1602.0, "GPS", "GLONASS L1", "", {"rate": 10e6}],
+    [1561.098, "GPS", "BeiDou B1I", "", {"rate": 4e6}],
     [1626.0, "VIEW", "Iridium satellites (1616-1626.5)", "Short bursts in the waterfall", {"rate": 10e6, "ext": "gr-iridium"}],
     [1545.0, "VIEW", "Inmarsat L-band (aero)", "Needs a patch antenna", {"rate": 4e6, "ext": "JAERO, SatDump"}],
     [1537.7, "VIEW", "Inmarsat STD-C", "", {"rate": 2e6, "ext": "SatDump"}],
@@ -368,21 +371,71 @@ cat("Public safety interop", [
 # ---------------------------------------------------------------------------
 cat("Railroad", [
     rng(160.215, 161.565, 15, "NFM", "Railroad radio scan (AAR channels 07-97)", "Channel = (MHz - 160.110) / 0.015"),
-    [160.215, "NFM", "AAR ch 07 (rail band start)", ""],
-    [161.565, "NFM", "AAR ch 97 (rail band end)", ""],
-    [457.9375, "NFM", "End-of-train device (EOT)", "1200 baud data bursts", {"ext": "SoftEOT, pyEOT"}],
-    [452.9375, "NFM", "Head-of-train device (HOT)", "", {"ext": "SoftEOT, pyEOT"}],
-], "Road and yard channels differ by railroad and subdivision; the scan finds the active ones near you.")
+    [457.9375, "EOT", "End-of-Train device (EOT): brake pressure, motion", "1200 baud data bursts", {"ext": "SoftEOT, pyEOT"}],
+    [452.9375, "EOT", "Head-of-Train device (HOT): locomotive commands", "", {"ext": "SoftEOT, pyEOT"}],
+    [220.5125, "PTC", "PTC (Positive Train Control) 220-222 MHz activity", "Data only: shows when it transmits"],
+    *[[round(160.110 + 0.015 * n, 3), "RAIL", f"AAR {n:02d}" + {
+        8: " (BNSF/UP road, common)", 16: " (common yard)", 32: " (common road)", 36: " (common road)",
+        46: " (common road)", 52: " (common road)", 54: " (common road)", 60: " (common road)",
+        64: " (common road)", 66: " (common road)", 74: " (common road)", 82: " (common road)",
+        96: " (common defect detector)"}.get(n, ""),
+       "Records each transmission (defect detectors announce here)" if n == 7 else ""]
+      for n in range(7, 98)],
+], "Road and yard channels differ by railroad and subdivision; double-click a channel to record its traffic, or "
+   "use the scan to find the active ones near you. Labels marked 'common' are only typical, not guaranteed.")
+
+# ---------------------------------------------------------------------------
+cat("Vehicles", [
+    [315.0, "SENSOR", "Tire pressure sensors (TPMS), US cars 315 MHz", "Sent while driving; parked cars rarely",
+     {"ext": "rtl_433"}],
+    [433.92, "SENSOR", "Tire pressure sensors (TPMS), 433.92 MHz (EU cars, some US)", "", {"ext": "rtl_433"}],
+    [315.0, "FOB", "Key fob presses 315 MHz (US cars, garage doors)", "Shows only that a fob was pressed"],
+    [433.92, "FOB", "Key fob presses 433.92 MHz", "Shows only that a fob was pressed"],
+    [915.75, "TOLL", "Toll tag readers (E-ZPass, I-PASS) 915 MHz", "Activity only, never tag IDs"],
+    [457.9375, "EOT", "Train End-of-Train device (at crossings)", ""],
+], "Cars and roads. Receive-only: the app never keeps fob codes or toll tag IDs.")
+
+# ---------------------------------------------------------------------------
+cat("Sensors", [
+    [433.92, "SENSOR", "433.92 MHz weather stations, thermometers, sensors", "Most send every 15-60 s", {"ext": "rtl_433"}],
+    [915.0, "SENSOR", "915 MHz weather stations (Ambient, La Crosse)", "", {"ext": "rtl_433"}],
+    [315.0, "SENSOR", "315 MHz sensors and TPMS", "", {"ext": "rtl_433"}],
+    [345.0, "SENSOR", "345 MHz home security sensors (Honeywell)", "", {"ext": "rtl_433"}],
+    [319.5, "SENSOR", "319.5 MHz security sensors (Interlogix/GE)", "", {"ext": "rtl_433"}],
+    [906.875, "LORA", "Meshtastic LoRa (US default LongFast)", "Local meshes may use another slot"],
+], "Opens the Sensors tab and decodes what it hears.")
+
+# ---------------------------------------------------------------------------
+cat("Video transmitters and hidden cameras", [
+    [2437.0, "CAM", "Camera finder: video transmitters + Wi-Fi cameras", "Sweeps 900 MHz, 1.2, 2.4 and 5.8 GHz"],
+    [910.0, "FPV", "900 MHz analog video transmitter", "Old wireless cameras"],
+    [1280.0, "FPV", "1.2 GHz analog video transmitter (1280 MHz)", ""],
+    [1240.0, "FPV", "1.2 GHz analog video transmitter (1240 MHz)", ""],
+    [2414.0, "FPV", "2.4 GHz analog wireless camera (ch 1, 2414 MHz)", "Old 4-channel cameras"],
+    [2432.0, "FPV", "2.4 GHz analog wireless camera (ch 2, 2432 MHz)", ""],
+    [2450.0, "FPV", "2.4 GHz analog wireless camera (ch 3, 2450 MHz)", ""],
+    [2468.0, "FPV", "2.4 GHz analog wireless camera (ch 4, 2468 MHz)", ""],
+    [5800.0, "FPV", "5.8 GHz analog video (5800 MHz)", "FPV drones and spy cams"],
+], "Analog video opens the video viewer; the camera finder lists cameras on Wi-Fi too (detection only).")
+
+# ---------------------------------------------------------------------------
+cat("Trunked radio bands", [
+    [155.0, "VIEW", "VHF public safety (150-174 MHz)", "Use the Trunk scanner's 'Find control channels'", {"rate": 20e6}],
+    [460.0, "VIEW", "UHF public safety (450-470 MHz)", "", {"rate": 20e6}],
+    [770.0, "VIEW", "700 MHz public safety (763-776 MHz)", "P25 systems", {"rate": 16e6}],
+    [860.0, "VIEW", "800 MHz trunking (851-869 MHz)", "P25, SmartNet, EDACS", {"rate": 20e6}],
+    [937.5, "VIEW", "900 MHz trunking (935-940 MHz)", "", {"rate": 10e6}],
+], "Your county's control channels are on RadioReference.com; add them in the Trunking or Trunk scanner tab.")
 
 # ---------------------------------------------------------------------------
 cat("Remotes, sensors and IoT", [
-    [315.0, "AM", "315 MHz key fobs, garage doors, TPMS (US)", "Short bursts", {"bw": 15000, "ext": "rtl_433"}],
-    [433.92, "AM", "433.92 MHz weather stations, sensors", "", {"bw": 15000, "ext": "rtl_433"}],
+    [315.0, "AM", "315 MHz key fobs, garage doors, TPMS (US): listen", "Short bursts", {"bw": 15000, "ext": "rtl_433"}],
+    [433.92, "AM", "433.92 MHz weather stations, sensors: listen", "", {"bw": 15000, "ext": "rtl_433"}],
     [390.0, "AM", "390 MHz garage door openers", "", {"bw": 15000, "ext": "rtl_433"}],
     [345.0, "AM", "345 MHz home security sensors", "", {"bw": 15000, "ext": "rtl_433"}],
     [319.5, "AM", "319.5 MHz security sensors", "", {"bw": 15000, "ext": "rtl_433"}],
     [915.0, "VIEW", "902-928 MHz ISM band (LoRa, meters, sensors)", "", {"rate": 20e6, "ext": "rtl_433"}],
-    [906.875, "VIEW", "Meshtastic LoRa (US default LongFast)", "Local meshes may use another slot", {"rate": 2e6}],
+    [906.875, "LORA", "Meshtastic LoRa (US default LongFast)", "Local meshes may use another slot"],
     [904.6, "VIEW", "LoRaWAN US915 uplinks (sub-band 2)", "", {"rate": 2e6}],
     [908.42, "VIEW", "Z-Wave home automation", "", {"rate": 2e6}],
     [915.0, "AM", "915 MHz weather sensors (Ambient, La Crosse)", "FSK bursts", {"bw": 25000, "ext": "rtl_433"}],

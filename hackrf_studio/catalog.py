@@ -15,7 +15,23 @@ MODE_TEXT = {
     "USB": "Upper sideband (SSB)", "LSB": "Lower sideband (SSB)", "CW": "Morse code (CW)",
     "ADSB": "ADS-B decoder (aircraft map)", "AIS": "AIS decoder (ship map)", "VIEW": "Spectrum view only",
     "FPV": "Analog FPV video viewer", "RID": "Drone Remote ID receiver (map)",
+    "SENSOR": "Sensors tab: weather stations, tire pressure (TPMS) and other sensors",
+    "SONDE": "Weather balloons tab: radiosonde tracking",
+    "ACARS": "ACARS tab: airliner text messages",
+    "LORA": "LoRa / Meshtastic tab",
+    "WXSAT": "Weather satellites tab: Meteor pictures",
+    "EOT": "Railroad tab: End-of-Train / Head-of-Train data",
+    "RAIL": "Railroad tab: records each transmission (defect detectors)",
+    "PTC": "Railroad & vehicles tab: PTC activity",
+    "TOLL": "Railroad & vehicles tab: toll tag activity (no tag IDs)",
+    "FOB": "Railroad & vehicles tab: key fob presses (no codes)",
+    "TRUNK": "Trunking tab: control channel, talkgroups and call log",
+    "CAM": "Camera finder tab: video transmitters and Wi-Fi cameras",
+    "GPS": "Spectrum view (GPS is below the noise; it only shows as a slight rise)",
 }
+
+# modes that open one of the app's receivers (tab) instead of listening
+TAB_MODES = tuple(k for k in MODE_TEXT if k not in ("WFM", "NFM", "AM", "USB", "LSB", "CW", "VIEW"))
 
 # what the app decodes automatically in each listening mode
 AUTO_DECODER = {"WFM": "RDS", "NFM": "TONES", "CW": "CW"}
@@ -30,6 +46,18 @@ DECODER_TEXT = {
     "AIS": "AIS ships, to the map",
     "FPV": "Analog FPV video picture",
     "RID": "Drone Remote ID, to the map",
+    "SENSOR": "Sensors tab: weather stations, tire pressure (TPMS) and other sensors",
+    "SONDE": "Weather balloons tab: radiosonde tracking",
+    "ACARS": "ACARS tab: airliner text messages",
+    "LORA": "LoRa / Meshtastic tab",
+    "WXSAT": "Weather satellites tab: Meteor pictures",
+    "EOT": "Railroad tab: End-of-Train / Head-of-Train data",
+    "RAIL": "Railroad tab: records each transmission (defect detectors)",
+    "PTC": "Railroad & vehicles tab: PTC activity",
+    "TOLL": "Railroad & vehicles tab: toll tag activity (no tag IDs)",
+    "FOB": "Railroad & vehicles tab: key fob presses (no codes)",
+    "TRUNK": "Trunking tab: control channel, talkgroups and call log",
+    "CAM": "Camera finder tab: video transmitters and Wi-Fi cameras",
 }
 
 
@@ -55,7 +83,7 @@ class Preset:
     def decoders(self) -> list[str]:
         """Decoders the app runs for this entry."""
         out = []
-        if self.mode in ("ADSB", "AIS", "FPV", "RID"):
+        if self.mode in TAB_MODES and self.mode != "GPS":
             out.append(self.mode)
         auto = AUTO_DECODER.get(self.mode)
         if auto:

@@ -17,7 +17,7 @@ from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
 from .audio import AudioOutput
-from .catalog import find_nearest
+from .catalog import TAB_MODES, find_nearest
 from .decoders.ais import AIS_CENTER, AisReceiver
 from .decoders.hub import auto_decoders
 from .decoders.remoteid import DroneTracker
@@ -885,6 +885,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.drones_view.tabs.setCurrentIndex(0)
             self.start_drones(plan)
             return
+        if p.mode in TAB_MODES:
+            self.open_receiver_for(p)
+            return
         self._stop_drone_modes()
         if self.engine.adsb is not None:
             self.stop_adsb()
@@ -1282,6 +1285,78 @@ class MainWindow(QtWidgets.QMainWindow):
             s = self.engine.source
             return ACT.ActivityMonitor(fs_, req["kind"], s.center_freq if isinstance(s, FileSource) else src_center[0])
         self._start_planned("activity", self.rail.activity, center, fs, [], make, gains=(24, 20, False))
+
+    def open_receiver_for(self, p: Preset):
+        """Frequency list entry whose mode is a receiver tab: show that tab and start it tuned there."""
+        f, m = p.freq, p.mode
+        self._stop_drone_modes()
+        for stop, on in ((self.stop_adsb, self.engine.adsb), (self.stop_ais, self.engine.ais),
+                         (self.stop_scan, self.engine.scanner)):
+            if on is not None:
+                stop()
+        if m == "GPS":
+            self.tabs.setCurrentWidget(self.view)
+            i = min(range(self.rate_combo.count()), key=lambda k: abs(self.rate_combo.itemData(k) - 4e6))
+            self.rate_combo.setCurrentIndex(i)
+            self.freq_box.setValue(f / 1e6)
+            self.status("GPS is weaker than the noise floor, so it only shows as a slight rise; "
+                        "a GPS receiver finds it by correlation.", 10000)
+            return
+        if m == "SENSOR":
+            self.tabs.setCurrentWidget(self.sensors)
+            i = self.sensors.band.findData(f)
+            if i < 0:
+                i = min(range(self.sensors.band.count()),
+                        key=lambda k: abs((self.sensors.band.itemData(k) or 0) - f))
+                if abs((self.sensors.band.itemData(i) or 0) - f) > 1e3:
+                    i = self.sensors.band.findData(None)
+                    self.sensors.custom_mhz.setValue(f / 1e6)
+            if i >= 0:
+                self.sensors.band.setCurrentIndex(i)
+            self.start_sensors(float(self.sensors.selected_frequency()))
+        elif m == "SONDE":
+            self.tabs.setCurrentWidget(self.sonde)
+            band = "1680" if f > 1000e6 else "400"
+            (self.sonde.mode_1680 if band == "1680" else self.sonde.mode_400).setChecked(True)
+            self.start_sonde([{"type": "search", "band": band}])
+        elif m == "ACARS":
+            self.tabs.setCurrentWidget(self.acars)
+            self.start_acars([{"freq": f, "label": p.name}])
+        elif m == "LORA":
+            from .decoders import meshtastic as mesh
+            self.tabs.setCurrentWidget(self.lora)
+            chans = [c for c in self.lora.selected_channels() if abs(c["freq"] - f) < 1e3]
+            if not chans:
+                chans = [c for c in mesh.preset_channels(list(mesh.PRESETS)) if abs(c["freq"] - f) < 1e3][:1]
+            if not chans:
+                chans = mesh.preset_channels([mesh.DEFAULT_PRESET])
+            self.start_lora(chans)
+        elif m == "WXSAT":
+            self.tabs.setCurrentWidget(self.weather)
+            self.status("Pictures come only during a satellite pass: pick one in the list, or tick "
+                        "Auto to record the next pass.", 10000)
+        elif m == "EOT":
+            self.tabs.setCurrentWidget(self.rail)
+            self.rail.tabs.setCurrentWidget(self.rail.eot)
+            self.start_eot(["EOT", "HOT"])
+        elif m == "RAIL":
+            self.tabs.setCurrentWidget(self.rail)
+            self.rail.tabs.setCurrentWidget(self.rail.channels)
+            req = self.rail.channels.request()
+            req["channels"] = [f]
+            self.start_rail(req)
+        elif m in ("PTC", "TOLL", "FOB"):
+            self.tabs.setCurrentWidget(self.rail)
+            self.rail.tabs.setCurrentWidget(self.rail.activity)
+            kind = {"PTC": "ptc", "TOLL": "toll"}.get(m) or ("fob315" if f < 400e6 else "fob433")
+            self.start_activity({"kind": kind, "wide": False})
+        elif m == "TRUNK":
+            self.tabs.setCurrentWidget(self.trunk)
+            self.trunk.add_many(f"{f / 1e6:.5f}")
+            self.start_p25([{"freq": f, "label": p.name}])
+        elif m == "CAM":
+            self.tabs.setCurrentWidget(self.camfinder)
+            self.camfinder._start()
 
     # camera finder (runs on engine.tool at 20 Msps, like the drone modes)
     def start_camfinder(self, o: dict):

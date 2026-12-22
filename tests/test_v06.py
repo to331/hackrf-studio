@@ -135,3 +135,22 @@ if __name__ == "__main__":
             fn()
             print("ok ", name)
     print(f"ok  ({time.time() - t0:.1f} s)")
+
+
+def test_frequency_list_groups_open_receivers():
+    """0.8.1: Railroad/Vehicles/Sensors/Video groups whose entries open the right receiver tab."""
+    from hackrf_studio import catalog
+    groups = {name: items for name, _note, items in catalog.load_builtin()}
+    for g in ("Railroad", "Vehicles", "Sensors", "Video transmitters and hidden cameras", "Trunked radio bands"):
+        assert g in groups, g
+    rail = groups["Railroad"]
+    aar = [p for p in rail if p.mode == "RAIL"]
+    assert len(aar) == 91 and abs(aar[0].freq - 160.215e6) < 1 and abs(aar[-1].freq - 161.565e6) < 1
+    modes = {p.mode for items in groups.values() for p in items}
+    for m in ("SENSOR", "SONDE", "ACARS", "LORA", "WXSAT", "EOT", "RAIL", "PTC", "TOLL", "FOB", "CAM", "GPS"):
+        assert m in modes, m
+        assert m in catalog.MODE_TEXT and m in catalog.TAB_MODES
+    veh = {p.mode for p in groups["Vehicles"]}
+    assert {"SENSOR", "FOB", "TOLL"} <= veh
+    p = next(p for p in groups["Sensors"] if p.mode == "SENSOR")
+    assert "SENSOR" in p.decoders() and p.tool_text()

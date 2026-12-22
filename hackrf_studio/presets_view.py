@@ -11,18 +11,19 @@ import urllib.parse
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .catalog import DECODER_TEXT, Preset, load_builtin
+from .catalog import DECODER_TEXT, TAB_MODES, Preset, load_builtin
 from .dsp import MODES
 
 MY_GROUP = "My frequencies"
 SHORT_TOOL = {"RDS": "RDS", "TONES": "Tones", "CW": "Morse", "APRS": "APRS", "SAME": "SAME",
-              "ADSB": "Map", "AIS": "Map", "FPV": "Video", "RID": "Map"}
+              "ADSB": "Map", "AIS": "Map", "FPV": "Video", "RID": "Map",
+              "SENSOR": "Sensors", "SONDE": "Balloons", "ACARS": "ACARS", "LORA": "LoRa", "WXSAT": "Satellite", "EOT": "EOT", "RAIL": "Rail rec", "PTC": "Activity", "TOLL": "Activity", "FOB": "Activity", "TRUNK": "Trunking", "CAM": "Cameras"}
 
 __all__ = ["Preset", "PresetsView", "MY_GROUP", "read_table", "user_database_path", "shipped_database"]
 
 
 # modes besides the demodulators: spectrum-only, and the ones that start a receiver or a tab
-SPECIAL_MODES = ("VIEW", "ADSB", "AIS", "FPV", "RID")
+SPECIAL_MODES = ("VIEW",) + TAB_MODES
 DATABASE_NAME = "HackRF_Frequency_Database.xlsx"
 
 
@@ -211,8 +212,8 @@ class PresetsView(QtWidgets.QWidget):
             top.setData(0, QtCore.Qt.UserRole + 1, name)
             top.setFlags(top.flags() & ~QtCore.Qt.ItemIsSelectable)
             for p in items:
-                mode = {"ADSB": "Map", "AIS": "Map", "VIEW": "View", "FPV": "Video", "RID": "Drones"}.get(
-                    p.mode, p.mode)
+                mode = {"ADSB": "Map", "AIS": "Map", "VIEW": "View", "FPV": "Video", "RID": "Drones",
+                        "GPS": "View"}.get(p.mode, SHORT_TOOL.get(p.mode, p.mode))
                 freq = f"{mhz_text(p.freq)}–{mhz_text(p.to)}" if p.is_range else mhz_text(p.freq)
                 tools = ", ".join(SHORT_TOOL[d] for d in p.decoders() if d in SHORT_TOOL)
                 if p.is_range:
