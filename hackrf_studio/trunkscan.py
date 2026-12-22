@@ -1776,16 +1776,18 @@ class _FinderDetection:
             self.done = True
 
 
+def snap_channel(f: float) -> float:
+    """The 6.25 kHz / 5 kHz raster frequency a measured carrier most likely sits on."""
+    best = min((round(f / r) * r for r in (6.25e3, 5e3, 12.5e3)), key=lambda g: abs(g - f))
+    return best if abs(best - f) < 1.5e3 else round(f, -2)
+
+
 def system_from_finds(found: list[dict], name: str = "") -> L.System:
     """'Add to a new system': a System with one site holding the chosen control channels; its type
     is the most common detected protocol ('Auto' when none was detected)."""
     protos = [f.get("protocol") for f in found if f.get("protocol")]
     typ = max(set(protos), key=protos.count) if protos else "Auto"
     freqs = sorted(float(f["freq"]) for f in found)
-    # round to the 6.25 kHz / 5 kHz raster the carrier most likely sits on
-    def snap(f):
-        best = min((round(f / r) * r for r in (6.25e3, 5e3, 12.5e3)), key=lambda g: abs(g - f))
-        return best if abs(best - f) < 1.5e3 else round(f, -2)
-    site = L.Site(name="Site 1", control_channels=[snap(f) for f in freqs])
+    site = L.Site(name="Site 1", control_channels=[snap_channel(f) for f in freqs])
     label = name or f"Found {time.strftime('%Y-%m-%d')} {typ}"
     return L.System(name=label, type=typ, sites=[site], id_search=True)

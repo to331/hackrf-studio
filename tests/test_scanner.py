@@ -958,6 +958,68 @@ def test_view_offscreen():
         app.processEvents()
 
 
+def test_control_channel_store_and_lock():
+    """Finds are saved by themselves, survive a restart, and locking scans only that channel."""
+    from PySide6 import QtCore, QtWidgets
+    from hackrf_studio.trunkscan_view import TrunkScannerView
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Finder:
+        version, done = 1, False
+
+        def results(self):
+            return [{"freq": 855.2126e6, "protocol": "SmartNet", "snr_db": 21.0},
+                    {"freq": 856.0e6, "protocol": "", "snr_db": 30.0}]        # a steady carrier, not a control channel
+
+    with tempfile.TemporaryDirectory() as d:
+        settings = QtCore.QSettings(os.path.join(d, "s.ini"), QtCore.QSettings.IniFormat)
+        db, s = trunk_db()
+        db.path = os.path.join(d, "db.json")
+        v = TrunkScannerView(settings, db=db)
+        starts, stops = [], []
+        v.startRequested.connect(lambda: starts.append(1))
+        v.stopRequested.connect(lambda: stops.append(1))
+        fake = Finder()
+        v.set_finder(fake)
+        v.set_finder(None)                                   # stopped before the timer ran
+        again = L.ScanDatabase.load(db.path)
+        assert [(c["freq"], c["protocol"]) for c in again.control_channels] == [(855.2125e6, "SmartNet")]
+        db.control_channels[0]["name"] = "County"
+        db.remember_control_channel(855.2130e6, "SmartNet", 25.0)            # found again: no second row
+        assert len(db.control_channels) == 1 and db.control_channels[0]["name"] == "County"
+
+        # a channel that isn't in the favorites
+        v._lock_row(0)
+        assert starts == [1] and v.lock_bar.isVisibleTo(v) and v.cc_table.item(0, 0).text()
+        eng = v.build_engine(max_rate=2e6, threaded=False)
+        assert [w.freq for w in eng.watches] == [855.2125e6] and eng.watches[0].system.type == "SmartNet"
+        eng.close()
+        assert L.ScanDatabase.load(db.path).cc_lock == 855.2125e6            # still locked after a restart
+
+        # one that is in the favorites keeps its talkgroups, even if locked out or out of range there
+        s.sites[0].lockout = True
+        cc = s.sites[0].control_channels[0]
+        v.lock_cc(cc)
+        eng = v.build_engine(max_rate=2e6, threaded=False)
+        assert [w.freq for w in eng.watches] == [cc]
+        assert eng.watches[0].system.departments is s.departments
+        eng.close()
+        assert s.sites[0].lockout and len(db.favorites) == 1                 # the favorites are unchanged
+
+        v.set_running(eng)
+        v.unlock_cc()                                        # nothing else to scan: stops
+        assert db.cc_lock is None and stops == [1] and not v.lock_bar.isVisibleTo(v)
+        s.sites[0].lockout = False
+        v.lock_cc(855.2125e6)
+        n = len(starts)
+        v.cc_table.setCurrentCell(0, 1)
+        v._forget_cc()                                       # removing the locked one unlocks and scans on
+        assert db.cc_lock is None and not db.control_channels and len(starts) == n + 1
+        v.set_running(None)
+        v.close()
+        app.processEvents()
+
+
 if __name__ == "__main__":
     t0 = time.time()
     names = [k for k in sorted(globals()) if k.startswith("test_")]

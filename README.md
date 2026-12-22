@@ -40,6 +40,7 @@
 - Works like a handheld digital scanner: favorites lists of systems, sites, departments and talkgroups; Scan, Hold, Lockout, Priority, Skip, Avoid encrypted; location-based sites
 - Follows calls with audio for **P25 Phase 1** and analog systems (SmartNet, EDACS, LTR, MPT 1327, conventional FM); shows DMR, NXDN and TETRA calls without audio
 - Imports Uniden Sentinel favorites and RadioReference CSVs, and **finds control channels by itself**
+- Found control channels are saved in a list; one tap locks the scanner onto one
 
 ### 🌡 Sensors, meters and rail
 - **Sensors** on 433, 915 and 315 MHz: weather stations, thermometers, rain and wind gauges, tire-pressure (TPMS) sensors

@@ -25,7 +25,7 @@ import math
 import os
 import time
 import uuid
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 
 SYSTEM_TYPES = ["P25", "DMR", "NXDN", "SmartNet", "EDACS", "LTR", "MPT1327", "TETRA", "Auto", "Conventional"]
 # "Auto": a trunked system whose protocol is found by listening to its control channel
@@ -371,6 +371,8 @@ class ScanDatabase:
         self.use_location = True                     # location control on
         self.location: tuple[float, float] | None = None   # typed location (the app may pass a GPS fix instead)
         self.imports: list[dict] = []                # [{"kind": "sentinel", "path": ..., "stamps": {...}}]
+        self.control_channels: list[dict] = []       # found by the finder: {"freq", "protocol", "name", "first", "last", "snr_db"}
+        self.cc_lock: float | None = None            # Hz: the scanner stays on this control channel only
         self.path: str | None = None
 
     # ---- json
@@ -380,7 +382,8 @@ class ScanDatabase:
                 "disabled_services": sorted(self.disabled_services),
                 "use_location": self.use_location,
                 "location": list(self.location) if self.location else None,
-                "imports": self.imports}
+                "imports": self.imports,
+                "control_channels": self.control_channels, "cc_lock": self.cc_lock}
 
     @classmethod
     def from_dict(cls, d: dict) -> "ScanDatabase":
@@ -394,6 +397,15 @@ class ScanDatabase:
         if isinstance(loc, (list, tuple)) and len(loc) == 2 and all(_num(v) for v in loc):
             db.location = (float(loc[0]), float(loc[1]))
         db.imports = [x for x in d.get("imports") or [] if isinstance(x, dict)]
+        for c in d.get("control_channels") or []:
+            if isinstance(c, dict) and _num(c.get("freq")) and float(c["freq"]) > 0:
+                db.control_channels.append({
+                    "freq": float(c["freq"]), "protocol": str(c.get("protocol") or ""), "name": str(c.get("name") or ""),
+                    "first": float(c["first"]) if _num(c.get("first")) else 0.0,
+                    "last": float(c["last"]) if _num(c.get("last")) else 0.0,
+                    "snr_db": float(c["snr_db"]) if _num(c.get("snr_db")) else None})
+        lock = d.get("cc_lock")
+        db.cc_lock = float(lock) if _num(lock) and float(lock) > 0 else None
         return db
 
     def save(self, path: str | None = None) -> str:
@@ -432,6 +444,66 @@ class ScanDatabase:
                     pass
         db.path = path
         return db
+
+    # ---- control channels the finder found
+    CC_MATCH_HZ = 3e3
+
+    def saved_control_channel(self, freq: float) -> dict | None:
+        near = [c for c in self.control_channels if abs(c["freq"] - freq) <= self.CC_MATCH_HZ]
+        return min(near, key=lambda c: abs(c["freq"] - freq)) if near else None
+
+    def remember_control_channel(self, freq: float, protocol: str = "", snr_db: float | None = None,
+                                 now: float | None = None) -> dict:
+        """Add a found control channel, or refresh the one already saved there (its name is kept)."""
+        now = time.time() if now is None else now
+        c = self.saved_control_channel(freq)
+        if c is None:
+            c = {"freq": float(freq), "protocol": "", "name": "", "first": now, "last": now, "snr_db": None}
+            self.control_channels.append(c)
+            self.control_channels.sort(key=lambda d: d["freq"])
+        c["last"] = now
+        if protocol:
+            c["protocol"] = protocol
+        if snr_db is not None:
+            c["snr_db"] = round(float(snr_db), 1)
+        return c
+
+    def forget_control_channel(self, freq: float) -> bool:
+        c = self.saved_control_channel(freq)
+        if c is None:
+            return False
+        self.control_channels.remove(c)
+        if self.cc_lock is not None and abs(self.cc_lock - c["freq"]) <= self.CC_MATCH_HZ:
+            self.cc_lock = None
+        return True
+
+    def locked_view(self) -> "ScanDatabase":
+        """A database holding only the locked control channel, for the scan engine.  When a system in
+        the favorites has that control channel, its departments and lockouts are the same objects, so
+        talkgroup names show and edits made while scanning are kept; its lockout flags and location
+        don't apply, because the user picked this channel."""
+        f = self.cc_lock
+        view = ScanDatabase()
+        if f is None:
+            return view
+        view.disabled_services = self.disabled_services
+        view.use_location = False
+        for fl, s in self.all_systems():
+            if not s.trunked:
+                continue
+            for st in s.sites:
+                near = [c for c in st.control_channels if abs(c - f) <= self.CC_MATCH_HZ]
+                if near:
+                    site = replace(st, control_channels=near[:1], lockout=False)
+                    view.favorites = [FavoritesList(name=fl.name, id=fl.id,
+                                                    systems=[replace(s, sites=[site], lockout=False)])]
+                    return view
+        c = self.saved_control_channel(f) or {}
+        typ = c.get("protocol") if c.get("protocol") in SYSTEM_TYPES else "Auto"
+        name = c.get("name") or f"{typ if typ != 'Auto' else 'Control channel'} {f / 1e6:.4f} MHz"
+        view.favorites = [FavoritesList(name="Locked control channel", systems=[
+            System(name=name, type=typ, sites=[Site(name="Site 1", control_channels=[f])])])]
+        return view
 
     # ---- lookup / editing
     def all_systems(self):

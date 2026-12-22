@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import csv
+import html
 import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -37,6 +38,7 @@ INTRO = ("<b>Trunk scanner</b>: listens to your favorites the way a digital scan
 LOG_COLS = ["Time", "System", "Department", "Talkgroup", "Name", "Unit", "Frequency (MHz)", "Length (s)",
             "Heard", "Recording"]
 WATCH_COLS = ["Frequency (MHz)", "System", "Site / channel", "Protocol", "State", "Signal (dB)", "Messages"]
+CC_COLS = ["", "Frequency (MHz)", "Type", "Name", "Signal (dB)", "Last found"]
 FIND_COLS = ["Frequency (MHz)", "Protocol", "Score", "Signal (dB)", "Width (kHz)", "Steady", "Band", "State"]
 MAX_LOG_ROWS = 1000
 ID_ROLE = QtCore.Qt.UserRole + 1
@@ -231,6 +233,7 @@ class FinderDialog(QtWidgets.QDialog):
     startRequested = QtCore.Signal(list)          # [(label, lo, hi)]
     stopRequested = QtCore.Signal()
     addRequested = QtCore.Signal(list)            # [result dicts]
+    lockRequested = QtCore.Signal(dict)           # one result dict
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -240,7 +243,8 @@ class FinderDialog(QtWidgets.QDialog):
         v.addWidget(QtWidgets.QLabel(
             "Sweeps the usual trunking bands at the radio's widest setting, looks for carriers that are on all "
             "the time and narrow (control channels never stop), then listens to each to tell which protocol it "
-            "speaks. Takes about 2 s per step. The normal radio view pauses meanwhile."))
+            "speaks. Takes about 2 s per step. The normal radio view pauses meanwhile.\n"
+            "Control channels it recognizes are saved by themselves in the Control channels list."))
         row = QtWidgets.QHBoxLayout()
         self.bands = []
         for label, lo, hi in T.BANDS:
@@ -263,7 +267,12 @@ class FinderDialog(QtWidgets.QDialog):
         row = QtWidgets.QHBoxLayout()
         self.add_btn = QtWidgets.QPushButton("Add selected to a new system")
         self.add_btn.clicked.connect(self._add)
+        self.lock_btn = QtWidgets.QPushButton("🔒 Lock onto selected")
+        self.lock_btn.setToolTip("Stop searching and listen to just this control channel")
+        self.lock_btn.clicked.connect(self._lock)
+        self.table.cellDoubleClicked.connect(lambda _r, _c: self._lock())
         row.addStretch(1)
+        row.addWidget(self.lock_btn)
         row.addWidget(self.add_btn)
         v.addLayout(row)
         self._results: list[dict] = []
@@ -303,6 +312,16 @@ class FinderDialog(QtWidgets.QDialog):
                                   f"Step {stats['step'] + 1} of {stats['steps']}: {stats['band']}. "
                                   f"{stats['found']} steady carriers so far.")
 
+    def _lock(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        chosen = [self._results[r] for r in rows if r < len(self._results)]
+        if not chosen:
+            chosen = [d for d in self._results if d.get("protocol")][:1]      # the strongest match
+        if not chosen:
+            QtWidgets.QMessageBox.information(self, "Find control channels", "Select a row first.")
+            return
+        self.lockRequested.emit(chosen[0])
+
     def _add(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         chosen = [self._results[r] for r in rows if r < len(self._results)]
@@ -338,6 +357,7 @@ class TrunkScannerView(QtWidgets.QWidget):
         self._finder_bands: list = []
         self._log_dir: str | None = None
         self._find_dlg: FinderDialog | None = None
+        self._finder_version = -1
 
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(6, 6, 6, 6)
@@ -356,12 +376,24 @@ class TrunkScannerView(QtWidgets.QWidget):
         rb.addWidget(self.resync_btn)
         self.resync_bar.setVisible(False)
         v.addWidget(self.resync_bar)
+        self.lock_bar = QtWidgets.QWidget()
+        lb = QtWidgets.QHBoxLayout(self.lock_bar)
+        lb.setContentsMargins(0, 0, 0, 0)
+        self.lock_label = QtWidgets.QLabel("")
+        unlock = QtWidgets.QPushButton("🔓 Unlock")
+        unlock.setToolTip("Go back to scanning the ticked favorites lists")
+        unlock.clicked.connect(self.unlock_cc)
+        lb.addWidget(self.lock_label, 1)
+        lb.addWidget(unlock)
+        v.addWidget(self.lock_bar)
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         split.addWidget(self._build_left())
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self._build_log(), "Activity log")
         self.tabs.addTab(self._build_watch(), "Being watched")
         self.tabs.addTab(self._build_db(), "Systems && channels")
+        self.cc_tab = self._build_cc()
+        self.tabs.addTab(self.cc_tab, "Control channels")
         split.addWidget(self.tabs)
         split.setStretchFactor(1, 3)
         v.addWidget(split, 1)
@@ -571,6 +603,123 @@ class TrunkScannerView(QtWidgets.QWidget):
         row.addWidget(self.db_count)
         v.addLayout(row)
         return w
+
+    # ---- saved control channels: one tap locks the scanner onto one ---------------------------------
+    def _build_cc(self) -> QtWidgets.QWidget:
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        info = QtWidgets.QLabel("Every control channel the finder recognizes is saved here. <b>Lock on</b> (or a "
+                                "double-click) listens to just that one until you press Unlock.")
+        info.setWordWrap(True)
+        v.addWidget(info)
+        self.cc_table = _table(CC_COLS)
+        self.cc_table.setSortingEnabled(False)          # rows follow db.control_channels
+        self.cc_table.cellDoubleClicked.connect(lambda r, _c: self._lock_row(r))
+        v.addWidget(self.cc_table, 1)
+        row = QtWidgets.QHBoxLayout()
+        for text, fn in (("🔒 Lock on", lambda: self._lock_row(None)), ("Name…", self._name_cc),
+                         ("Add to favorites", self._favorite_cc), ("Remove", self._forget_cc),
+                         ("Find control channels…", self.open_finder)):
+            b = QtWidgets.QPushButton(text)
+            b.clicked.connect(lambda _on=False, fn=fn: fn())
+            row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+        self._fill_cc()
+        return w
+
+    def _fill_cc(self) -> None:
+        t, lock = self.cc_table, self.db.cc_lock
+        t.setRowCount(len(self.db.control_channels))
+        for r, c in enumerate(self.db.control_channels):
+            on = lock is not None and abs(lock - c["freq"]) <= self.db.CC_MATCH_HZ
+            when = _dt.datetime.fromtimestamp(c["last"]).strftime("%Y-%m-%d %H:%M") if c.get("last") else ""
+            cells = ["🔒" if on else "", _mhz(c["freq"]), c.get("protocol") or "", c.get("name") or "",
+                     "" if c.get("snr_db") is None else f"{c['snr_db']:.0f}", when]
+            for i, val in enumerate(cells):
+                t.setItem(r, i, _item(val))
+        self.lock_bar.setVisible(lock is not None)
+        if lock is not None:
+            c = self.db.saved_control_channel(lock) or {}
+            what = " ".join(x for x in (c.get("name"), c.get("protocol")) if x)
+            self.lock_label.setText(f"🔒 <b>Locked on {_mhz(lock)} MHz</b> {html.escape(what)}: "
+                                    "the favorites lists are not scanned.")
+
+    def _cc_row(self) -> dict | None:
+        r = self.cc_table.currentRow()
+        if 0 <= r < len(self.db.control_channels):
+            return self.db.control_channels[r]
+        self.status_label.setText("Select a control channel first.")
+        return None
+
+    def _lock_row(self, r: int | None) -> None:
+        c = self._cc_row() if r is None else self.db.control_channels[r]
+        if c is not None:
+            self.lock_cc(c["freq"])
+
+    def _lock_found(self, d: dict) -> None:
+        c = self.db.remember_control_channel(T.snap_channel(float(d["freq"])), d.get("protocol") or "",
+                                             d.get("snr_db"))
+        self.lock_cc(c["freq"])
+
+    def lock_cc(self, freq: float) -> None:
+        """Stay on one control channel (kept between runs) and start listening to it."""
+        self.db.cc_lock = float(freq)
+        self.save_db()
+        self._fill_cc()
+        self.startRequested.emit()              # the app stops the finder or the old scan first
+
+    def unlock_cc(self) -> None:
+        self.db.cc_lock = None
+        self.save_db()
+        self._fill_cc()
+        if self.engine is None:
+            return
+        loc = self.location() if not self.loc_off.isChecked() else None
+        if self.db.selection(loc, use_location=not self.loc_off.isChecked()):
+            self.startRequested.emit()
+        else:
+            self.stopRequested.emit()           # nothing else to scan
+
+    def _name_cc(self) -> None:
+        c = self._cc_row()
+        if c is None:
+            return
+        name, ok = QtWidgets.QInputDialog.getText(self, "Control channel", f"Name for {_mhz(c['freq'])} MHz:",
+                                                  text=c.get("name") or "")
+        if ok:
+            c["name"] = name.strip()
+            self.save_db()
+            self._fill_cc()
+
+    def _favorite_cc(self) -> None:
+        c = self._cc_row()
+        if c is not None:
+            self.add_found_named([c], c.get("name") or f"{c.get('protocol') or 'System'} {_mhz(c['freq'])}")
+
+    def _forget_cc(self) -> None:
+        c = self._cc_row()
+        if c is None:
+            return
+        was_locked = self.db.cc_lock is not None
+        self.db.forget_control_channel(c["freq"])
+        if was_locked and self.db.cc_lock is None:
+            self.unlock_cc()
+        else:
+            self.save_db()
+            self._fill_cc()
+
+    def _remember_finds(self, finder) -> None:
+        if finder.version == self._finder_version:
+            return
+        self._finder_version = finder.version
+        found = [d for d in finder.results() if d.get("protocol")]
+        for d in found:
+            self.db.remember_control_channel(T.snap_channel(float(d["freq"])), d["protocol"], d.get("snr_db"))
+        if found:
+            self.save_db()
+            self._fill_cc()
 
     # ---- database / tree -------------------------------------------------------------------------
     def save_db(self) -> None:
@@ -927,7 +1076,8 @@ class TrunkScannerView(QtWidgets.QWidget):
         loc = self.location()
         use = not self.loc_off.isChecked()
         self.db.use_location = use
-        eng = T.ScanEngine(self.db, location=loc if use else None, rates=rates, max_rate=max_rate,
+        locked = self.db.cc_lock is not None
+        eng = T.ScanEngine(self.db.locked_view() if locked else self.db, location=loc if use and not locked else None, rates=rates, max_rate=max_rate,
                            threaded=threaded, retune=retune, center_getter=center_getter,
                            fixed_center=fixed_center, fixed_fs=fixed_fs, record_dir=record_dir, log_dir=log_dir,
                            avoid_encrypted=self.avoid_enc.isChecked(), record_all=self.rec_all.isChecked(),
@@ -1027,6 +1177,8 @@ class TrunkScannerView(QtWidgets.QWidget):
             except Exception as e:  # noqa: BLE001
                 self.status_label.setText(f"Scanner update failed: {type(e).__name__}: {e}")
         f = self.finder
+        if f is not None:
+            self._remember_finds(f)
         if f is not None and self._find_dlg is not None:
             st = f.stats()
             self._find_dlg.show_results(f.results(), st)
@@ -1172,6 +1324,7 @@ class TrunkScannerView(QtWidgets.QWidget):
             self._find_dlg.startRequested.connect(self._finder_start)
             self._find_dlg.stopRequested.connect(self.findStopRequested.emit)
             self._find_dlg.addRequested.connect(self.add_found)
+            self._find_dlg.lockRequested.connect(self._lock_found)
         self._find_dlg.show()
         self._find_dlg.raise_()
 
@@ -1185,7 +1338,10 @@ class TrunkScannerView(QtWidgets.QWidget):
 
     def set_finder(self, finder) -> None:
         finder = finder or None
+        if self.finder is not None and finder is not self.finder:
+            self._remember_finds(self.finder)      # stopped early: keep what it found so far
         self.finder = finder
+        self._finder_version = -1
         if self._find_dlg is not None:
             self._find_dlg.set_running(finder is not None and not finder.done)
 
