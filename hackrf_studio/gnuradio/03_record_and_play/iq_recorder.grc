@@ -208,7 +208,7 @@ blocks:
       \ these files too.\n    \"\"\"\n\n    def __init__(self, folder=\"\", samp_rate=2.4e6,\
       \ center_freq=100e6, record=False):\n        gr.sync_block.__init__(self, name=\"\
       SigMF Recorder\", in_sig=[np.complex64], out_sig=None)\n        self.folder\
-      \ = folder or os.path.join(os.path.expanduser(\"~\"), \"HackRF_Recordings\"\
+      \ = folder or os.path.join(os.path.expanduser(\"~\"), \"HackRF Recordings\"\
       )\n        self.samp_rate = samp_rate\n        self.center_freq = center_freq\n\
       \        self.record = record\n        self._f = None\n        self._key = None\n\
       \n    def _open(self):\n        os.makedirs(self.folder, exist_ok=True)\n  \
@@ -242,7 +242,7 @@ blocks:
     affinity: ''
     alias: ''
     center_freq: freq_mhz*1e6
-    comment: 'Saves into HackRF_Recordings
+    comment: 'Saves into HackRF Recordings
 
       in your user folder'
     folder: ''''''

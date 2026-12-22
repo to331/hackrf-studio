@@ -69,8 +69,9 @@ def tools(companion: str) -> tuple[str | None, str | None]:
     return py or shutil.which("python3"), grcc or shutil.which("grcc")
 
 
-def receiver_command(companion: str, freq: float, gains=(14, 24, 20)) -> tuple[list[list[str]], str]:
-    """Commands to compile and run the ATSC flowgraph, and the folder to run them in."""
+def receiver_command(companion: str, freq: float, gains=(0, 32, 24)) -> tuple[list[list[str]], str]:
+    """Commands to compile and run the ATSC flowgraph, and the folder to run them in.
+    gains = (rf, if, bb): any rf gain above 0 turns the HackRF amp (+14 dB) on."""
     from . import grc
     fg = flowgraph_path()
     if fg is None:

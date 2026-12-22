@@ -1,7 +1,8 @@
 # Record and play back
 
-Recordings go in a folder named `HackRF_Recordings` inside your user folder, for example `C:\Users\you\HackRF_Recordings`.
+Recordings go in a folder named `HackRF Recordings` inside your user folder, for example `C:\Users\you\HackRF Recordings`.
 The radio recordings are SigMF files, 8 bits per sample. Each one is a pair: a big `.sigmf-data` file and a small `.sigmf-meta` file. Keep the pair together.
+HackRF Studio uses the same folder, so the players here can also play its 8-bit recordings.
 
 ## Radio recorder
 
@@ -23,7 +24,7 @@ File: `iq_player.grc`
 Replays a recording into a spectrum and waterfall. No radio needed.
 
 1. Press Play. It loops your newest recording.
-2. To play another, double-click the box named path and type the full path to a .sigmf-data file, like r'C:\Users\you\HackRF_Recordings\name.sigmf-data'.
+2. To play another, double-click the box named path and type the full path to a .sigmf-data file, like r'C:\Users\you\HackRF Recordings\name.sigmf-data'.
 
 Tip: If you have no recordings yet, it makes a two-second test one named demo_fm_tone, so you can try it right away.
 

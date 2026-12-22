@@ -1,6 +1,6 @@
 # GNU Radio library for the HackRF One
 
-30 ready-made flowgraphs for GNU Radio Companion 3.10 (the version radioconda installs).
+32 ready-made flowgraphs for GNU Radio Companion 3.10 (the version radioconda installs).
 Everything here only receives. Nothing transmits.
 
 New to GNU Radio? Do "First time" below, then come back for more.
@@ -41,7 +41,7 @@ How to set squelch: wait until nobody is talking, look at the Signal level numbe
 | Folder | What it is for | Radio needed? |
 | --- | --- | --- |
 | `01_start_here` | See signals and check that the HackRF works | Yes |
-| `02_radio_receivers` | Listen: FM, aircraft, weather, marine, walkie-talkies, CB, ham | Yes |
+| `02_radio_receivers` | Listen: FM, aircraft, weather, marine, walkie-talkies, CB, ham. Watch: digital TV | Yes |
 | `03_record_and_play` | Record radio to disk and play it back | Only to record |
 | `04_planes_ships_data` | Plane tracker, ship tracker, APRS, sensor bursts | Yes |
 | `05_learn` | Eight short lessons on how radio works | Only lesson 8 |
@@ -65,6 +65,8 @@ How to set squelch: wait until nobody is talking, look at the Signal level numbe
 - `ssb_receiver.grc`: Ham radio voice on shortwave, and Morse code.
 - `marine_vhf.grc`: Boats, harbors and the Coast Guard.
 - `walkie_talkie.grc`: FRS, GMRS and MURS channels.
+- `digital_tv.grc`: Watch over-the-air US digital TV in VLC, a free video player.
+- `atsc_receiver.grc`: The same TV receiver without a window. HackRF Studio starts this one for you.
 - `cb_radio.grc`: All 40 US CB channels, AM.
 
 **03_record_and_play**
@@ -120,6 +122,6 @@ Lesson 8 shows why.
 
 Every file was made and validated by GNU Radio 3.10.12 and compiled with `grcc`. The receivers and decoders were then
 run with made-up test signals in place of the HackRF. They have not been run on a real HackRF or on Windows yet, so the
-starting gains are sensible guesses. `spectrum_osmocom` was compiled only.
+starting gains are sensible guesses. The TV receiver decoded a made-up TV channel with picture and sound, but VLC itself was not part of that test. `spectrum_osmocom` was compiled only.
 
 Listen responsibly: do not record or pass on private conversations. Radio rules vary by place.

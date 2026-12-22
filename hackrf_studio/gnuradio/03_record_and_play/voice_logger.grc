@@ -719,7 +719,7 @@ blocks:
     alias: ''
     comment: Names each new WAV file
     source_code: "\"\"\"Names a new WAV file for each run.\"\"\"\nimport os\nimport\
-      \ time\n\nFOLDER = os.path.join(os.path.expanduser(\"~\"), \"HackRF_Recordings\"\
+      \ time\n\nFOLDER = os.path.join(os.path.expanduser(\"~\"), \"HackRF Recordings\"\
       )\n\n\ndef new_name():\n    os.makedirs(FOLDER, exist_ok=True)\n    return os.path.join(FOLDER,\
       \ time.strftime(\"voice_%Y%m%d_%H%M%S.wav\"))\n"
   states:

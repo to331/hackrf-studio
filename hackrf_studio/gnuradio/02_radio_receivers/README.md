@@ -116,6 +116,36 @@ FRS, GMRS and MURS channels.
 
 Tip: If your own radio sits off-center in "Just this channel", move Fine tune.
 
+## Digital TV receiver
+
+File: `digital_tv.grc`
+
+Watch over-the-air US digital TV in VLC, a free video player.
+
+1. Install VLC once, from https://www.videolan.org. Click Download VLC, run the installer and accept the defaults.
+2. Find a strong station near you at https://www.fcc.gov/media/engineering/dtvmaps. Write down its RF Channel. This is often not the channel number you know: "channel 7" may really be on RF 32.
+3. Connect a TV antenna if you have one, using an adapter from the TV plug to the HackRF's small SMA socket. Place it by a window.
+4. Close other programs, open this file and press Play.
+5. Type the RF channel. A flat block 6 MHz wide should show in the picture, with a thin spike near its left edge.
+6. Wait about five seconds and read the Good packets line. Change IF gain, then Baseband gain, until it says 99% or more.
+7. Open VLC. Choose Media > Open Network Stream, type udp://@:1234 and press Play. If Windows asks about network access, allow it.
+8. A channel often carries several programs. In VLC, choose Playback > Program to switch.
+9. After you change the channel here, press Stop and then Play in VLC.
+
+Tip: This is hard work for the PC. If the picture stutters while Good packets is near 100%, close other programs. If Good packets is low, the signal is the problem: move the antenna. It cannot play NextGen TV (ATSC 3.0) or encrypted channels, and it does not work with the TV systems used outside North America and South Korea.
+
+## Digital TV receiver, no window
+
+File: `atsc_receiver.grc`
+
+The same TV receiver without a window. HackRF Studio starts this one for you.
+
+1. Most people should use digital_tv.grc instead.
+2. To run it by hand, set freq to the middle of the channel in Hz, press Play, and open udp://@:1234 in VLC.
+3. From the radioconda Prompt, after GRC has made the .py file: python atsc_receiver.py --freq 473e6 --if-gain 32 --bb-gain 24
+
+Tip: RF channel 14 is centered on 473 MHz, and each channel after that is 6 MHz higher.
+
 ## CB radio
 
 File: `cb_radio.grc`
