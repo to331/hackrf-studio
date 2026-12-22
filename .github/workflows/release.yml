@@ -51,6 +51,10 @@ jobs:
           python tests/test_p25.py
           python tests/test_rail.py
           python tests/test_v07tools.py
+          python tests/test_trunk_analog.py
+          python tests/test_trunk_digital.py
+          python tests/test_imbe.py
+          python tests/test_scanner.py
 
       - name: Check tag matches app version
         if: github.event_name == 'release'

@@ -72,7 +72,12 @@ a = Analysis(
                    "hackrf_studio.decoders.eot", "hackrf_studio.decoders.activity", "hackrf_studio.decoders.rxqueue",
                    "hackrf_studio.railroad", "hackrf_studio.rail_view", "hackrf_studio.camfinder",
                    "hackrf_studio.camfinder_view", "hackrf_studio.replay", "hackrf_studio.scrubback",
-                   "hackrf_studio.sigid"],
+                   "hackrf_studio.sigid", "hackrf_studio.decoders.trunk_fsk", "hackrf_studio.decoders.smartnet",
+                   "hackrf_studio.decoders.edacs", "hackrf_studio.decoders.ltr", "hackrf_studio.decoders.mpt1327",
+                   "hackrf_studio.decoders.dmr", "hackrf_studio.decoders.nxdn", "hackrf_studio.decoders.tetra",
+                   "hackrf_studio.decoders.imbe", "hackrf_studio.decoders.imbe_tables",
+                   "hackrf_studio.decoders.p25_voice", "hackrf_studio.scanlib", "hackrf_studio.sentinel_import",
+                   "hackrf_studio.trunkscan", "hackrf_studio.trunkscan_view"],
     excludes=["tkinter", "matplotlib", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )

@@ -640,6 +640,7 @@ class SimulatedSource(IQSource):
                 ("sonde", self.SONDE_FREQ, 1.0, 0.1, self._sonde_burst, -65),
                 ("acars", self.ACARS_FREQ, 5.0, 2.2, self._acars_burst, -40),
                 ("p25", self.P25_FREQ, 0.5, 0.3, self._v07_burst("p25"), -40),
+                ("p25voice", 852.00625e6, 6.0, 1.0, self._v07_burst("p25voice"), -40),
                 ("eot", 457.9375e6, 4.0, 1.3, self._v07_burst("eot"), -50),
                 ("hot", 452.9375e6, 9.0, 3.1, self._v07_burst("hot"), -50),
                 ("rail", 160.905e6, 12.0, 2.0, self._v07_burst("rail"), -50),
@@ -659,6 +660,9 @@ class SimulatedSource(IQSource):
             from .decoders import activity, eot, p25
             if kind == "p25":
                 return p25.sim_burst(fs_, k)
+            if kind == "p25voice":
+                from .decoders import p25_voice
+                return p25_voice.sim_burst(fs_, k)
             if kind in ("eot", "hot"):
                 return eot.sim_burst(fs_, 2 * k + (kind == "hot"))
             if kind == "rail":

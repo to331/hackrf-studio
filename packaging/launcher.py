@@ -153,6 +153,14 @@ def _self_test(out_path: str) -> int:
         r = sigid.identify(np.exp(2j * np.pi * 1e4 * t).astype(np.complex64), 2e6, 100e6)
         return f"P25 trunking, EOT/railroad, activity, camera finder, replay, history, identifier ({r['modulation']})"
 
+    def v08():
+        from hackrf_studio import scanlib, sentinel_import, trunkscan
+        from hackrf_studio.decoders import imbe, p25_voice
+        assert scanlib.ScanDatabase and sentinel_import.parse_hpd and p25_voice.P25VoiceReceiver
+        names = trunkscan.available_protocols()
+        assert len(imbe.ImbeDecoder().decode(imbe.silence_frame())) == 160
+        return "trunk scanner, P25 voice, protocols: " + ", ".join(str(n) for n in names)
+
     def sweep():
         from hackrf_studio.survey import find_hackrf_sweep
         p = find_hackrf_sweep()
@@ -180,6 +188,7 @@ def _self_test(out_path: str) -> int:
     check("other radios' drivers", radios, required=False)
     check("0.6 features", v06)
     check("0.7 features", v07)
+    check("0.8 trunk scanner", v08)
     check("hackrf_sweep (band survey)", sweep, required=False)
     check("openpyxl (Excel import/export)", lambda: __import__("openpyxl").__version__)
     check("data files", data)

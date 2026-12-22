@@ -1150,6 +1150,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.trunk.startRequested.connect(self.start_p25)
         self.trunk.stopRequested.connect(lambda: self._stop_kind("p25", self.trunk))
         self.tabs.addTab(self.trunk, "📻 Trunking")
+        from .trunkscan_view import TrunkScannerView
+        self.tscan = TrunkScannerView(self.settings)
+        self.tscan.audio_sink = self.audio.write
+        self.tscan.location_provider = self._scan_location
+        self.tscan.startRequested.connect(self.start_trunkscan)
+        self.tscan.stopRequested.connect(lambda: self._stop_kind("trunkscan", self.tscan))
+        self.tscan.findRequested.connect(self.start_ccfind)
+        self.tscan.findStopRequested.connect(lambda: self._stop_kind("ccfind", self.tscan))
+        self.tscan.alertRaised.connect(self._on_scan_alert)
+        self.tabs.insertTab(self.tabs.indexOf(self.trunk), self.tscan, "📟 Trunk scanner")
         self.eot_tracker, self.clip_tracker, self.act_tracker = E.EotTracker(), RR.ClipTracker(), ACT.ActivityTracker()
         self.rail = RailView(self.eot_tracker, self.clip_tracker, self.act_tracker, self.settings)
         self.rail.eot.startRequested.connect(self.start_eot)
@@ -1174,6 +1184,57 @@ class MainWindow(QtWidgets.QMainWindow):
         self.history.saved.connect(lambda p: self.status(f"Saved {os.path.basename(p)}", 8000))
         self.tabs.addTab(self.history, "⏪ History")
         self._replay_dialogs = []
+
+    def _scan_location(self):
+        f = self.aircraft.gps_fix()
+        return (f.lat, f.lon) if f is not None else self.aircraft.home()
+
+    def _on_scan_alert(self, ev: dict):
+        self.status("🔔 " + str(ev.get("text", "")), 10000)
+        try:
+            QtWidgets.QApplication.beep()
+            if getattr(self, "tray", None) is not None:
+                self.tray.showMessage("HackRF Studio", str(ev.get("text", "")))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def start_trunkscan(self):
+        from . import trunkscan as TS
+        src0 = self.engine.source
+        fixed = isinstance(src0, FileSource)
+        try:
+            eng = self.tscan.build_engine(
+                max_rate=max(self._rates()), rates=self._rates(),
+                retune=None if fixed else (lambda hz: self.engine.set_center_freq(hz)),
+                center_getter=lambda: self.engine.source.center_freq if self.engine.source else None,
+                record_dir=os.path.join(self.dir_edit.text(), "Scanner"),
+                log_dir=os.path.join(self.dir_edit.text(), "Trunking"),
+                fixed_center=src0.center_freq if fixed else None, fixed_fs=src0.sample_rate if fixed else None)
+        except ValueError as e:
+            QtWidgets.QMessageBox.information(self, "Trunk scanner", str(e))
+            self.tscan.set_running(None)
+            return
+        if self._start_extra("trunkscan", eng.center, eng.fs, gains=TS.GAINS) is None:
+            eng.close()
+            self.tscan.set_running(None)
+            return
+        self.engine.extra = eng
+        self.tscan.set_running(eng)
+
+    def start_ccfind(self):
+        from . import trunkscan as TS
+        fs = max(self._rates())
+        f = self.tscan.build_finder(fs, retune=lambda hz: self.engine.set_center_freq(hz),
+                                    center_getter=lambda: self.engine.source.center_freq if self.engine.source else None)
+        src = self._start_extra("ccfind", f.first_center, fs, gains=TS.GAINS)
+        if src is None or isinstance(src, FileSource):
+            if isinstance(src, FileSource):
+                QtWidgets.QMessageBox.information(self, "Find control channels",
+                                                  "Finding control channels needs the live radio, not a recording.")
+            self.tscan.set_finder(None)
+            return
+        self.engine.extra = f
+        self.tscan.set_finder(f)
 
     def start_p25(self, chans):
         from .decoders import p25
@@ -1534,7 +1595,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """Stop whatever else runs and tune the HackRF to `center` at `fs`. Returns the source or None."""
         if not self._radio_check(center, fs, {"weather": "Weather satellites", "lora": "LoRa",
                                               "ism": "Sensors", "sonde": "Weather balloons",
-                                              "acars": "ACARS", "p25": "P25 trunking", "eot": "End-of-Train",
+                                              "acars": "ACARS", "p25": "P25 trunking",
+                                              "trunkscan": "Trunk scanner", "ccfind": "Find control channels", "eot": "End-of-Train",
                                               "rail": "Railroad recorder",
                                               "activity": "Activity monitor"}.get(kind, "This mode")):
             return None
@@ -1595,6 +1657,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 for f in rx.take_frames():
                     self.mesh_tracker.handle(f)
             self.lora.set_running(False)
+        elif kind == "trunkscan":
+            self.tscan.set_running(None)          # the engine is closed below (writes the last log rows)
+        elif kind == "ccfind":
+            self.tscan.set_finder(None)
         elif kind in ("ism", "sonde", "acars", "p25", "eot", "rail", "activity"):
             self._tick_v06()
             if kind == "p25":
