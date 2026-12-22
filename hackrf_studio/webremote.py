@@ -593,8 +593,19 @@ class _WsClient:
                 self.send_frame(8, struct.pack("!H", code) + reason.encode()[:120])
             except OSError:
                 pass
+        # Close gracefully: stop sending, then read what the phone still sends until it hangs up.
+        # Shutting down both ways with unread data makes Windows send a reset, and the phone may
+        # then lose the close frame.
         try:
-            self.sock.shutdown(socket.SHUT_RDWR)
+            self.sock.shutdown(socket.SHUT_WR)
+            self.sock.settimeout(0.3)
+            end = time.monotonic() + 1.0
+            while time.monotonic() < end and self.sock.recv(65536):
+                pass
+        except OSError:
+            pass
+        try:
+            self.sock.shutdown(socket.SHUT_RD)
         except OSError:
             pass
 
