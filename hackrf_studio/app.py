@@ -686,13 +686,16 @@ class MainWindow(QtWidgets.QMainWindow):
         comp = self._companion()
         if comp is None:
             return
-        if self.start_btn.isChecked():
-            self.start_btn.setChecked(False)          # let go of the HackRF so GNU Radio can open it
-            self.status("Stopped the radio so GNU Radio can use the HackRF. Press Start here when you're done.", 10000)
+        self._release_for_gnuradio()
         try:
             grc.launch(comp, path)
         except OSError as e:
             QtWidgets.QMessageBox.warning(self, "GNU Radio", f"Couldn't start GNU Radio Companion:\n{e}")
+
+    def _release_for_gnuradio(self):
+        if self.start_btn.isChecked():
+            self.start_btn.setChecked(False)          # let go of the HackRF so GNU Radio can open it
+            self.status("Stopped the radio so GNU Radio can use the HackRF. Press Start here when you're done.", 10000)
 
     def _open_flowgraph_file(self):
         from . import grc
@@ -1607,6 +1610,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.hotspots.startRequested.connect(self.start_hotspots)
         self.hotspots.stopRequested.connect(self.stop_hotspots)
         self.tabs.addTab(self.hotspots, "📶 Wi-Fi hotspots")
+        try:
+            from .tv_view import TvView
+            self.tv = TvView(self.settings, companion=self._companion)
+            self.tv.releaseRadio.connect(self._release_for_gnuradio)
+            self.tabs.addTab(self.tv, "📺 Digital TV")
+        except ImportError:                     # Qt Multimedia missing: no TV tab
+            self.tv = None
         self.scrub = ScrubBuffer()
         self.engine.scrub = self.scrub
         self.history = ScrubBackView(self.scrub, self.settings, folder=self.dir_edit.text())
@@ -3318,6 +3328,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.pause_btn.setChecked(True)
 
     def closeEvent(self, ev):
+        if getattr(self, "tv", None) is not None:
+            self.tv.stop()
         self._stop_extra()
         self.stop_remote()
         self.aircraft.gps.stop()

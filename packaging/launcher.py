@@ -179,6 +179,9 @@ def _self_test(out_path: str) -> int:
         assert activity.KINDS and camfinder.oui_lookup is not None and replay.DECODERS
         from hackrf_studio import autotune, grc, hotspots
         assert len(grc.library()) >= 2, "GNU Radio flowgraphs not bundled"
+        from PySide6 import QtMultimedia
+        assert QtMultimedia.QMediaFormat().supportedFileFormats(QtMultimedia.QMediaFormat.Decode), \
+            "Qt Multimedia has no FFmpeg backend (Digital TV player)"
         assert hotspots.security(b"", 0)["open"] and hotspots.channel_freq(36) == 5180e6
         assert autotune.strongest(np.r_[np.full(300, -100.0), np.full(20, -50.0), np.full(700, -100.0)],
                                   100e6, 2e6) is not None

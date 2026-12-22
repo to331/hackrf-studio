@@ -127,7 +127,7 @@ a = Analysis(
 # Drop Qt modules the app never uses (3D, charts, multimedia, QML controls...).
 # QtWebEngine still needs Qml/Quick/QmlModels, WebChannel, Positioning and Network.
 _UNUSED_QT = (
-    "3d", "quick3d", "charts", "datavisualization", "graphs", "multimedia", "spatialaudio",
+    "3d", "quick3d", "charts", "datavisualization", "graphs", "spatialaudio",
     "location", "pdf", "labs", "designer", "sensors", "serialport", "serialbus", "bluetooth",
     "nfc", "remoteobjects", "scxml", "statemachine", "texttospeech", "virtualkeyboard",
     "quickcontrols2", "quicktest", "quickdialogs", "quicklayouts", "quicktimeline",
