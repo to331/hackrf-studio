@@ -45,6 +45,7 @@ for tool in ("hackrf_sweep.exe", "hackrf_sweep"):
 datas = [
     (os.path.join(ROOT, "hackrf_studio", "presets.json"), "hackrf_studio"),
     (os.path.join(ROOT, "hackrf_studio", "web"), os.path.join("hackrf_studio", "web")),
+    (os.path.join(ROOT, "hackrf_studio", "gnuradio"), os.path.join("hackrf_studio", "gnuradio")),
 ]
 
 # ---- GPU edition (HACKRF_EDITION=gpu): CuPy + the CUDA libraries it needs ----------------

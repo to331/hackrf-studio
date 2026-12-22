@@ -177,7 +177,8 @@ def _self_test(out_path: str) -> int:
         assert p25.parse_tsbk(p25.tsbk_group_grant(1001, 7, p25.channel_id(1, 2)))["talkgroup"] == 1001
         assert eot.sim_burst(48e3, 0).size and railroad.aar_freq(53) == 160.905e6
         assert activity.KINDS and camfinder.oui_lookup is not None and replay.DECODERS
-        from hackrf_studio import autotune, hotspots
+        from hackrf_studio import autotune, grc, hotspots
+        assert len(grc.library()) >= 2, "GNU Radio flowgraphs not bundled"
         assert hotspots.security(b"", 0)["open"] and hotspots.channel_freq(36) == 5180e6
         assert autotune.strongest(np.r_[np.full(300, -100.0), np.full(20, -50.0), np.full(700, -100.0)],
                                   100e6, 2e6) is not None

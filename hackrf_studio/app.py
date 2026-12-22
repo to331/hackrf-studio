@@ -477,6 +477,9 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addSeparator()
         t.addAction("GPU acceleration…", self.on_gpu_dialog)
         self._build_look_menus(mb)
+        self.grc_menu = mb.addMenu("&GNU Radio")
+        self.grc_menu.aboutToShow.connect(self._fill_grc_menu)
+        self._fill_grc_menu()
         h = mb.addMenu("&Help")
         h.addAction("Check for updates…", lambda: self.check_updates(quiet=False))
         h.addAction("Release notes on GitHub", lambda: QtGui.QDesktopServices.openUrl(
@@ -623,6 +626,79 @@ class MainWindow(QtWidgets.QMainWindow):
         return sys.executable, ["-m", "hackrf_studio"] + sys.argv[1:], root
 
     # ---- look: Skins (colours), Text (font, size), Style (layout) ------------------
+    # ---- GNU Radio menu ------------------------------------------------------------------------
+    def _fill_grc_menu(self):
+        from . import grc
+        m = self.grc_menu
+        m.clear()
+        lib = grc.library()
+        mine_started = False
+        for d in lib:
+            if not d["bundled"] and not mine_started:
+                m.addSeparator()
+                m.addSection("My flowgraphs")
+                mine_started = True
+            a = m.addAction(d["title"], lambda p=d["path"]: self.open_flowgraph(p))
+            a.setToolTip(d["description"])
+            a.setStatusTip(d["description"])
+        if not lib:
+            m.addAction("(no flowgraphs found)").setEnabled(False)
+        m.setToolTipsVisible(True)
+        m.addSeparator()
+        m.addAction("Open a flowgraph file…", self._open_flowgraph_file)
+        m.addAction("Open GNU Radio Companion", lambda: self.open_flowgraph(None))
+        m.addAction("Open my flowgraph folder", self._open_grc_folder)
+        m.addSeparator()
+        m.addAction("Where is GNU Radio?…", self._pick_companion)
+
+    def _companion(self, ask: bool = True) -> str | None:
+        from . import grc
+        p = grc.find_companion(str(self.settings.value("grc_path", "") or ""))
+        if p is None and ask:
+            r = QtWidgets.QMessageBox.question(
+                self, "GNU Radio not found",
+                "GNU Radio Companion wasn't found. On Windows the easy way to get it is radioconda "
+                "(github.com/ryanvolz/radioconda), which includes the HackRF drivers.\n\n"
+                "Already installed somewhere else? Press Yes to point to gnuradio-companion.")
+            if r == QtWidgets.QMessageBox.Yes:
+                p = self._pick_companion()
+        return p
+
+    def _pick_companion(self):
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Find gnuradio-companion", os.path.expanduser("~"),
+            "GNU Radio Companion (gnuradio-companion*);;All files (*)")
+        if p:
+            self.settings.setValue("grc_path", p)
+            self.status(f"GNU Radio Companion: {p}", 6000)
+            return p
+        return None
+
+    def open_flowgraph(self, path: str | None):
+        from . import grc
+        comp = self._companion()
+        if comp is None:
+            return
+        if self.start_btn.isChecked():
+            self.start_btn.setChecked(False)          # let go of the HackRF so GNU Radio can open it
+            self.status("Stopped the radio so GNU Radio can use the HackRF. Press Start here when you're done.", 10000)
+        try:
+            grc.launch(comp, path)
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, "GNU Radio", f"Couldn't start GNU Radio Companion:\n{e}")
+
+    def _open_flowgraph_file(self):
+        from . import grc
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open a GNU Radio flowgraph", grc.user_folder(),
+                                                     "GNU Radio flowgraphs (*.grc)")
+        if p:
+            self.open_flowgraph(p)
+
+    def _open_grc_folder(self):
+        from . import grc
+        os.makedirs(grc.user_folder(), exist_ok=True)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(grc.user_folder()))
+
     def _build_look_menus(self, mb):
         self._look_groups = {}
 
