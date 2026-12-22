@@ -666,13 +666,22 @@ class MainWindow(QtWidgets.QMainWindow):
                 m.addSeparator()
                 m.addSection("My flowgraphs")
                 mine_started = True
-            a = target.addAction(d["title"], lambda p=d["path"]: self.open_flowgraph(p))
-            a.setToolTip(d["description"])
-            a.setStatusTip(d["description"])
+            sub = target.addMenu(d["title"] + ("  ✎" if not d["bundled"] and grc.bundled_twin(d["path"]) else ""))
+            sub.setToolTipsVisible(True)
+            sub.menuAction().setToolTip(d["description"])
+            sub.menuAction().setStatusTip(d["description"])
+            sub.addAction("✎ Open in GNU Radio Companion (see and edit the blocks)",
+                          lambda p=d["path"]: self.open_flowgraph(p))
+            sub.addAction("▶ Run it on the radio now", lambda p=d["path"]: self.run_flowgraph(p))
+            mine = d["path"] if not d["bundled"] else os.path.join(grc.user_folder(), os.path.relpath(d["path"], grc.BUNDLED))
+            if os.path.exists(mine) and grc.bundled_twin(mine) and grc.is_edited(mine):
+                sub.addAction("↺ Put back the original", lambda p=mine: self._restore_flowgraph(p))
         if not lib:
             m.addAction("(no flowgraphs found)").setEnabled(False)
         m.setToolTipsVisible(True)
         m.addSeparator()
+        if getattr(self, "_grc_run", None):
+            m.addAction("■ Stop the running flowgraph", self.stop_flowgraph)
         m.addAction("Open a flowgraph file…", self._open_flowgraph_file)
         m.addAction("Open GNU Radio Companion", lambda: self.open_flowgraph(None))
         m.addAction("Open my flowgraph folder", self._open_grc_folder)
@@ -709,9 +718,92 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._release_for_gnuradio()
         try:
-            grc.launch(comp, path)
+            proc = grc.launch(comp, path)
         except OSError as e:
-            QtWidgets.QMessageBox.warning(self, "GNU Radio", f"Couldn't start GNU Radio Companion:\n{e}")
+            QtWidgets.QMessageBox.warning(self, "GNU Radio", f"Couldn't start GNU Radio Companion:\n{comp}\n\n{e}")
+            return
+        self.status("Opening GNU Radio Companion… (it can take 10-20 seconds the first time)", 15000)
+
+        def check(proc=proc, comp=comp):
+            code = proc.poll()
+            said = grc.read_log()
+            if code is None or (code == 0 and "Traceback" not in said and "rror" not in said):
+                return                                  # still running (the editor is up) or closed normally
+            QtWidgets.QMessageBox.warning(
+                self, "GNU Radio Companion closed",
+                f"GNU Radio Companion stopped right away (exit code {code}).\n\nProgram: {comp}\n\n"
+                f"What it said:\n{said or '(nothing)'}\n\nIf this isn't radioconda's "
+                "gnuradio-companion, use GNU Radio > Where is GNU Radio? to pick the right one. "
+                f"The full log is in {grc.log_path()}.")
+        QtCore.QTimer.singleShot(12000, check)
+
+    def run_flowgraph(self, path: str):
+        """Compile the user's copy with grcc and run it on the HackRF (its own window, if it has one)."""
+        from . import grc
+        comp = self._companion()
+        if comp is None:
+            return
+        try:
+            cmds, work = grc.run_commands(comp, path)
+        except (OSError, FileNotFoundError) as e:
+            QtWidgets.QMessageBox.warning(self, "GNU Radio", str(e))
+            return
+        self.stop_flowgraph()
+        if getattr(self, "tv", None) is not None:
+            self.tv.stop()
+        self._release_for_gnuradio()
+        env = QtCore.QProcessEnvironment()
+        for k, v in grc.clean_env(comp).items():
+            env.insert(k, v)
+        title = grc.flowgraph_info(path)["title"]
+        self._grc_out = []
+        self._grc_run = []
+
+        def step(i):
+            p = QtCore.QProcess(self)
+            p.setWorkingDirectory(work)
+            p.setProcessEnvironment(env)
+            p.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+            p.readyReadStandardOutput.connect(
+                lambda p=p: self._grc_out.append(bytes(p.readAllStandardOutput()).decode("utf-8", "replace")))
+
+            def done(code, _st, p=p, i=i):
+                if p in self._grc_run:
+                    self._grc_run.remove(p)
+                if code == 0 and i + 1 < len(cmds):
+                    step(i + 1)
+                elif code != 0:
+                    QtWidgets.QMessageBox.warning(
+                        self, "GNU Radio", f"“{title}” stopped (exit code {code}).\n\nWhat it said:\n"
+                        + ("".join(self._grc_out)[-2500:] or "(nothing)"))
+                else:
+                    self.status(f"“{title}” finished. Press Start here to use the HackRF again.", 8000)
+            p.finished.connect(done)
+            self._grc_run.append(p)
+            p.start(cmds[i][0], cmds[i][1:])
+
+        step(0)
+        self.status(f"Running “{title}” on the HackRF (GNU Radio > Stop to end it)…", 10000)
+
+    def stop_flowgraph(self):
+        for p in list(getattr(self, "_grc_run", []) or []):
+            try:
+                p.finished.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            p.kill()
+            p.waitForFinished(2000)
+        self._grc_run = []
+
+    def _restore_flowgraph(self, mine: str):
+        from . import grc
+        twin = grc.bundled_twin(mine)
+        if twin and QtWidgets.QMessageBox.question(
+                self, "Put back the original", f"Replace your edited copy with the original?\n\n{mine}") \
+                == QtWidgets.QMessageBox.Yes:
+            import shutil
+            shutil.copy2(twin, mine)
+            self.status("Original flowgraph put back.", 6000)
 
     def _release_for_gnuradio(self):
         if self.start_btn.isChecked():
@@ -3366,6 +3458,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.pause_btn.setChecked(True)
 
     def closeEvent(self, ev):
+        self.stop_flowgraph()
         if getattr(self, "tv", None) is not None:
             self.tv.stop()
         self._stop_extra()

@@ -219,6 +219,13 @@ class TvView(QtWidgets.QWidget):
             return
         p = QtCore.QProcess(self)
         p.setWorkingDirectory(work)
+        comp = self.companion()
+        if comp:
+            from . import grc
+            env = QtCore.QProcessEnvironment()
+            for k, v in grc.clean_env(comp).items():
+                env.insert(k, v)
+            p.setProcessEnvironment(env)
         p.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         p.readyReadStandardOutput.connect(
             lambda p=p: self.log.appendPlainText(bytes(p.readAllStandardOutput()).decode("utf-8", "replace").rstrip()))

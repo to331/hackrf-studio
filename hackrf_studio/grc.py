@@ -52,10 +52,59 @@ def library(extra: list[str] | None = None) -> list[dict]:
         if os.path.isdir(folder):
             files = sorted(glob.glob(os.path.join(folder, "**", "*.grc"), recursive=True))
             if folder == user_folder():
-                files = [p for p in files if os.path.relpath(p, folder).lower() not in bundled_rel]
+                # a copy of a library flowgraph shows under "My flowgraphs" once it has been edited
+                files = [p for p in files if "_run" not in os.path.relpath(p, folder).split(os.sep)
+                         and (os.path.relpath(p, folder).lower() not in bundled_rel or is_edited(p))]
             out += sorted((flowgraph_info(p) for p in files),
                           key=lambda d: (os.path.dirname(d["path"]), d["title"].lower()))
     return out
+
+
+def bundled_twin(path: str) -> str | None:
+    rel = os.path.relpath(path, user_folder())
+    twin = os.path.join(BUNDLED, rel)
+    return twin if not rel.startswith("..") and os.path.exists(twin) else None
+
+
+def is_edited(path: str) -> bool:
+    twin = bundled_twin(path)
+    if twin is None:
+        return True
+    try:
+        with open(path, "rb") as a, open(twin, "rb") as b:
+            return a.read() != b.read()
+    except OSError:
+        return False
+
+
+def working_copy(flowgraph: str) -> str:
+    """The user's editable copy (Documents\\HackRF Studio\\GNU Radio\\...) of a library flowgraph;
+    made on first use so the originals stay untouched.  Other paths are returned as they are."""
+    if not os.path.abspath(flowgraph).startswith(os.path.abspath(BUNDLED) + os.sep):
+        return flowgraph
+    rel = os.path.relpath(flowgraph, BUNDLED)
+    dst = os.path.join(user_folder(), rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if not os.path.exists(dst):
+        shutil.copy2(flowgraph, dst)
+    readme = os.path.join(os.path.dirname(flowgraph), "README.md")
+    if os.path.exists(readme) and not os.path.exists(os.path.join(os.path.dirname(dst), "README.md")):
+        shutil.copy2(readme, os.path.dirname(dst))
+    return dst
+
+
+def run_commands(companion: str, flowgraph: str) -> tuple[list[list[str]], str]:
+    """grcc + python commands that run a flowgraph (the user's copy) on the radio, and the work folder."""
+    from .tv import tools
+    fg = working_copy(flowgraph)
+    py, grcc = tools(companion)
+    if not py or not grcc:
+        raise FileNotFoundError("Couldn't find GNU Radio's python and grcc next to gnuradio-companion.")
+    work = os.path.join(user_folder(), "_run")
+    os.makedirs(work, exist_ok=True)
+    with open(fg, encoding="utf-8", errors="replace") as f:
+        fid = _field(f.read(4000), "id") or os.path.splitext(os.path.basename(fg))[0]
+    return [[grcc, "-o", work, fg], [py, "-u", os.path.join(work, fid + ".py")]], work
 
 
 def candidates() -> list[str]:
@@ -69,9 +118,58 @@ def candidates() -> list[str]:
                 for d in ("radioconda", "miniforge3", "Miniforge3", "mambaforge", "GNURadio-3.10", "gnuradio"):
                     roots += [os.path.join(base, d, "Scripts"), os.path.join(base, d, "Library", "bin"),
                               os.path.join(base, d, "bin")]
+        # GNU Radio installed into a conda environment (e.g. "mamba create -n gnuradio gnuradio")
+        for base in (os.path.expanduser("~"), os.environ.get("ProgramData", "")):
+            for d in ("radioconda", "miniforge3", "Miniforge3", "mambaforge", "miniconda3", "anaconda3"):
+                for env in sorted(glob.glob(os.path.join(base, d, "envs", "*"))):
+                    roots += [os.path.join(env, "Scripts"), os.path.join(env, "Library", "bin")]
     else:
         roots += [os.path.expanduser("~/radioconda/bin"), "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]
     return [os.path.join(r, n) for r in roots for n in names]
+
+
+def env_root(companion: str) -> str | None:
+    """The conda environment that holds gnuradio-companion (in its Scripts, Library/bin or bin folder)."""
+    d = os.path.dirname(os.path.abspath(companion))
+    for root in (os.path.dirname(d), os.path.dirname(os.path.dirname(d))):
+        if os.path.isdir(os.path.join(root, "conda-meta")):
+            return root
+    return None
+
+
+# variables from HackRF Studio's own Python / Qt / bundle that would make GNU Radio load the wrong DLLs
+_STRIP = ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONEXECUTABLE", "QT_PLUGIN_PATH",
+          "QT_QPA_PLATFORM_PLUGIN_PATH", "QML2_IMPORT_PATH", "QTWEBENGINE_CHROMIUM_FLAGS",
+          "QTWEBENGINEPROCESS_PATH", "SSL_CERT_FILE", "GDK_PIXBUF_MODULE_FILE", "GI_TYPELIB_PATH",
+          "GTK_PATH", "GTK_DATA_PREFIX", "XDG_DATA_DIRS", "TCL_LIBRARY", "TK_LIBRARY", "CUDA_PATH",
+          "CUPY_CACHE_DIR", "SOAPY_SDR_PLUGIN_PATH", "SOAPY_SDR_ROOT", "CONDA_PREFIX", "CONDA_DEFAULT_ENV",
+          "CONDA_PROMPT_MODIFIER", "CONDA_SHLVL", "_MEIPASS2", "HACKRF_STUDIO_EDITION")
+
+
+def clean_env(companion: str) -> dict:
+    """The environment GNU Radio needs: its own conda environment activated, none of ours."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in _STRIP and not k.upper().startswith("CONDA_PREFIX_")}
+    root = env_root(companion)
+    path = env.get("PATH", "").split(os.pathsep)
+    # drop our own environment's folders (the app may run from a different conda env or a bundle)
+    ours = {os.path.normcase(os.path.abspath(p)) for p in (sys.prefix, getattr(sys, "_MEIPASS", sys.prefix))}
+    path = [p for p in path if p and not any(os.path.normcase(os.path.abspath(p)).startswith(o) for o in ours)]
+    if root:
+        if sys.platform == "win32":
+            add = [root, os.path.join(root, "Library", "mingw-w64", "bin"), os.path.join(root, "Library", "usr", "bin"),
+                   os.path.join(root, "Library", "bin"), os.path.join(root, "Scripts"), os.path.join(root, "bin")]
+        else:
+            add = [os.path.join(root, "bin")]
+        path = add + path
+        env["CONDA_PREFIX"] = root
+        env["CONDA_DEFAULT_ENV"] = os.path.basename(root)
+        env["CONDA_SHLVL"] = "1"
+    env["PATH"] = os.pathsep.join(path)
+    return env
+
+
+def log_path() -> str:
+    return os.path.join(user_folder(), "gnuradio-companion.log")
 
 
 def find_companion(configured: str = "") -> str | None:
@@ -89,20 +187,27 @@ def launch(companion: str, flowgraph: str | None = None) -> subprocess.Popen:
     user's folder so edits and GRC's generated .py files don't land inside the app."""
     args = [companion]
     if flowgraph:
-        if os.path.abspath(flowgraph).startswith(os.path.abspath(BUNDLED) + os.sep):
-            rel = os.path.relpath(flowgraph, BUNDLED)
-            dst = os.path.join(user_folder(), rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if not os.path.exists(dst):
-                shutil.copy2(flowgraph, dst)
-            readme = os.path.join(os.path.dirname(flowgraph), "README.md")
-            if os.path.exists(readme) and not os.path.exists(os.path.join(os.path.dirname(dst), "README.md")):
-                shutil.copy2(readme, os.path.dirname(dst))
-            flowgraph = dst
+        flowgraph = working_copy(flowgraph)
         args.append(flowgraph)
     kw = {}
     if sys.platform == "win32":
-        kw["creationflags"] = 0x00000008 | 0x00000200          # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        kw["creationflags"] = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
     if companion.lower().endswith((".bat", ".cmd")):
         args = ["cmd", "/c"] + args
-    return subprocess.Popen(args, cwd=os.path.dirname(flowgraph) if flowgraph else None, **kw)
+    os.makedirs(user_folder(), exist_ok=True)
+    log = open(log_path(), "w", encoding="utf-8", errors="replace")
+    log.write("$ " + " ".join(args) + "\n")
+    log.flush()
+    try:
+        return subprocess.Popen(args, cwd=os.path.dirname(flowgraph) if flowgraph else None, env=clean_env(companion),
+                                stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
+    finally:
+        log.close()
+
+
+def read_log(limit: int = 3000) -> str:
+    try:
+        with open(log_path(), encoding="utf-8", errors="replace") as f:
+            return f.read()[-limit:]
+    except OSError:
+        return ""

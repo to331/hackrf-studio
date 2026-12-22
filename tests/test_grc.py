@@ -24,3 +24,19 @@ def test_find_and_launch_copy(tmp_path, monkeypatch):
     p = grc.launch(str(fake), fg)
     p.wait(10)
     assert (tmp_path / "mine" / os.path.relpath(fg, grc.BUNDLED)).exists()
+
+
+def test_clean_env_activates_gnuradio_env(tmp_path, monkeypatch):
+    root = tmp_path / "radioconda"
+    (root / "conda-meta").mkdir(parents=True)
+    (root / "Scripts").mkdir()
+    comp = root / "Scripts" / "gnuradio-companion.exe"
+    comp.write_text("")
+    monkeypatch.setenv("PYTHONHOME", "/somewhere/else")
+    monkeypatch.setenv("QT_PLUGIN_PATH", "/our/qt")
+    monkeypatch.setenv("CONDA_PREFIX", "/home/tony/miniforge3/envs/hackrf-studio")
+    assert grc.env_root(str(comp)) == str(root)
+    env = grc.clean_env(str(comp))
+    assert "PYTHONHOME" not in env and "QT_PLUGIN_PATH" not in env
+    assert env["CONDA_PREFIX"] == str(root)
+    assert str(root) in env["PATH"].split(os.pathsep)[:6] or os.path.join(str(root), "bin") in env["PATH"]
