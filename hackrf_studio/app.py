@@ -558,6 +558,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return ("acars", self.acars.selected_channels())
         if self._extra_kind == "meters":
             return ("meters",)
+        if self._extra_kind == "v2x":
+            return ("v2x", self.roadside.v2x_request())
+        if self._extra_kind == "zigbee":
+            return ("zigbee",)
         if self._fpv_auto is not None:
             return ("fpv_auto",)
         if e.video is not None and self._video_hz is not None:
@@ -595,6 +599,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if kind == "adsb":
                 self.aircraft.set_running(True)
                 self.start_adsb()
+            elif kind == "v2x":
+                self.start_v2x(mode[1])
+            elif kind == "zigbee":
+                self.start_zigbee()
             elif kind == "ais":
                 self.start_ais()
             elif kind == "rid":
@@ -1934,6 +1942,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.addTab(self.remote_view, "📱 Phone remote")
         self._build_v07_tabs()
         self._build_meters_tab()
+        self._build_roadside_tab()
         if self.remote_view.autostart_enabled():
             QtCore.QTimer.singleShot(1500, lambda: self.remote_view.toggle.setChecked(True))
 
@@ -2024,6 +2033,66 @@ class MainWindow(QtWidgets.QMainWindow):
         self.meters.bcdChanged.connect(
             lambda on: self._extra_kind == "meters" and setattr(self.engine.extra, "r900_bcd", on))
         self.tabs.insertTab(self.tabs.indexOf(self.sensors) + 1, self.meters, "🔌 Utility meters")
+
+    # traffic lights, road sensors and the one-tap list
+    def _build_roadside_tab(self):
+        from .decoders.zigbee import ZigbeeTracker
+        from .roadside import TrafficTracker
+        from .roadside_view import RoadsideView
+        self.traffic_tracker, self.zigbee_tracker = TrafficTracker(), ZigbeeTracker()
+        self.roadside = RoadsideView(self.traffic_tracker, self.zigbee_tracker, self.settings)
+        self.roadside.tuneRequested.connect(self.one_tap)
+        self.roadside.v2xStart.connect(self.start_v2x)
+        self.roadside.v2xStop.connect(lambda: self._stop_roadside("v2x"))
+        self.roadside.zigbeeStart.connect(self.start_zigbee)
+        self.roadside.zigbeeStop.connect(lambda: self._stop_roadside("zigbee"))
+        self.roadside.showOnMap.connect(self._show_on_map)
+        self.tabs.insertTab(self.tabs.indexOf(self.rail) + 1, self.roadside, "🚦 Traffic && roadside")
+
+    def one_tap(self, p: Preset):
+        """A Tune button: go there and start receiving, whatever the radio was doing."""
+        if p.is_range:
+            self.on_scan_preset(p)
+            return
+        self.on_preset(p)
+        if self.engine.source is None and p.mode not in TAB_MODES:
+            self.start_btn.setChecked(True)
+
+    def _start_roadside(self, kind: str, center: float, make):
+        src = self._start_extra(kind, center, WIDE_RATE)
+        if src is None:
+            self.roadside.set_running(kind, False)
+            return
+        live = not isinstance(src, FileSource)
+        try:
+            rx = make(src.sample_rate, center if live else src.center_freq, live)
+        except ValueError as e:
+            self._extra_kind = None
+            QtWidgets.QMessageBox.information(self, "Traffic & roadside", str(e))
+            self.roadside.set_running(kind, False)
+            return
+        if live:
+            self.engine.set_baseband_filter(WIDE_RATE)
+        self.engine.extra = rx
+        self.roadside.set_running(kind, True)
+
+    def start_v2x(self, req: dict):
+        from .decoders.cv2x import Cv2xReceiver
+        self._start_roadside("v2x", req["center"], lambda fs, center, live: Cv2xReceiver(
+            fs, req["nrb"], offset=req["center"] - center))
+
+    def start_zigbee(self):
+        from .decoders import zigbee as Z
+        self._start_roadside("zigbee", Z.STEPS[0][0], lambda fs, center, live: Z.ZigbeeReceiver(
+            fs, center, retune=self.engine.set_center_freq if live else None,
+            center_getter=lambda: self.engine.source.center_freq if self.engine.source else None))
+
+    def _stop_roadside(self, kind: str):
+        if self._extra_kind == kind:
+            self._stop_extra()
+            self._leave_wide()
+        else:
+            self.roadside.set_running(kind, False)
 
     def start_meters(self):
         from .decoders import meters
@@ -2170,6 +2239,14 @@ class MainWindow(QtWidgets.QMainWindow):
             if i >= 0:
                 self.sensors.band.setCurrentIndex(i)
             self.start_sensors(float(self.sensors.selected_frequency()))
+        elif m == "V2X":
+            self.tabs.setCurrentWidget(self.roadside)
+            self.roadside.show_lights(f)
+            self.start_v2x(self.roadside.v2x_request())
+        elif m == "ZIGBEE":
+            self.tabs.setCurrentWidget(self.roadside)
+            self.roadside.tabs.setCurrentWidget(self.roadside.zigbee_tab)
+            self.start_zigbee()
         elif m == "METER":
             self.tabs.setCurrentWidget(self.meters)
             self.start_meters()
@@ -2421,6 +2498,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 for ev in rx.take_events():
                     self.meter_tracker.handle(ev)
                 self.meters.refresh(rx.stats())
+            elif kind == "v2x":
+                for ev in rx.take_events():
+                    self.traffic_tracker.handle(ev)
+                self.roadside.refresh_v2x(rx.stats())
+            elif kind == "zigbee":
+                for ev in rx.take_events():
+                    self.zigbee_tracker.handle(ev)
+                self.roadside.refresh_zigbee(rx.stats())
             elif kind in ("eot", "rail", "activity"):
                 tr = {"eot": self.eot_tracker, "rail": self.clip_tracker, "activity": self.act_tracker}[kind]
                 for ev in rx.take_events():
@@ -2582,6 +2667,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                               "trunkscan": "Trunk scanner", "ccfind": "Find control channels", "eot": "End-of-Train",
                                               "rail": "Railroad recorder",
                                               "activity": "Activity monitor",
+                                              "v2x": "Traffic lights", "zigbee": "Road sensors & Zigbee",
                                               "meters": "Utility meters"}.get(kind, "This mode")):
             return None
         self._stop_other_modes("")
@@ -2645,6 +2731,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tscan.set_running(None)          # the engine is closed below (writes the last log rows)
         elif kind == "ccfind":
             self.tscan.set_finder(None)
+        elif kind in ("v2x", "zigbee"):
+            self._tick_v06()
+            self.roadside.set_running(kind, False)
         elif kind in ("ism", "sonde", "acars", "p25", "eot", "rail", "activity", "meters"):
             self._tick_v06()
             if kind == "p25":
@@ -3307,6 +3396,7 @@ class MainWindow(QtWidgets.QMainWindow):
         tabs = {"fpv": self.fpv_view, "drones": self.drones_view, "weather": self.weather, "lora": self.lora,
                 "sensors": self.sensors, "sonde": self.sonde, "acars": self.acars, "camfinder": self.camfinder,
                 "meters": self.meters, "hotspots": self.hotspots}
+        self.roadside.set_limits(radios.tab_reason(p, "v2x"), radios.tab_reason(p, "zigbee"))
         for key, w in tabs.items():
             i = self.tabs.indexOf(w)
             if i < 0:

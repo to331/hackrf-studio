@@ -89,6 +89,8 @@ TAB_NEEDS = {
     "sensors": (433.92e6, 433.92e6, 1e6),
     "sonde": (400e6, 406e6, 1e6),
     "acars": (129e6, 137e6, 1e6),
+    "v2x": (5.895e9, 5.925e9, 20e6),    # 5.9 GHz traffic lights
+    "zigbee": (2.405e9, 2.48e9, 20e6),
     "meters": (910e6, 920e6, 1e6),         # utility meters: narrower radios listen around 912.6 MHz
     "camfinder": (2.4e9, 2.48e9, 16e6),
     "hotspots": (2.4e9, 5.9e9, 16e6),     # Wi-Fi beacons need 20 Msps   # Wi-Fi cameras and analog video need 20 Msps
