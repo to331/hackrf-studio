@@ -47,11 +47,6 @@
 - **Utility meters** on 910–920 MHz: electric, gas and water readings (Itron ERT SCM, SCM+, IDM, Neptune R900; unencrypted meters only)
 - **Railroad**: End-of-Train / Head-of-Train telemetry, AAR channels with every defect-detector call saved as a clip, and activity-only views for PTC, toll tags and key fobs
 
-### 🚦 Traffic and roadside
-- A list of roadside signals with a **Tune** button for each: press it and the radio goes there and the right decoder starts
-- **Smart traffic lights** on 5.9 GHz (C-V2X SPaT / MAP): light color and seconds left per direction, and fire, ambulance and bus requests. Only lights with a 5.9 GHz roadside unit send this. Tested on generated signals so far, not yet on a real light
-- **Road sensors and Zigbee** on 2.4 GHz: device and network numbers and signal strength (contents are not decrypted)
-
 ### 📺 Digital TV
 - Watch free over-the-air **ATSC 1.0** stations inside the app (GNU Radio demodulates, the built-in player shows the picture); plays .ts recordings too
 
@@ -95,7 +90,6 @@
 | ![Phone remote with QR code](docs/images/phone_remote.jpg)<br>**Phone remote** with QR pairing | ![GPU acceleration dialog](docs/images/gpu_dialog.png)<br>**GPU edition**: per-job timings |
 | ![Vintage walnut style](docs/images/style_vintage.jpg)<br>**Vintage walnut** style | ![Starship style](docs/images/style_starship.jpg)<br>**Starship** style and skin |
 | ![All skins](docs/images/skins_overview.jpg)<br>**Skins** | ![Styles](docs/images/styles_overview.jpg)<br>**Styles** |
-| ![Traffic lights, simulated](docs/images/traffic_lights.jpg)<br>**Traffic lights** (simulator) | |
 
 ![Auto-tune lockout list](docs/images/autotune_lockouts.png)<br>
 **Auto-tune lockouts**: lock out a frequency, tag it, and Snap / Jump skip it from then on.
@@ -137,7 +131,6 @@ HackRF Studio is a **receiver**. It is built so that:
 - **Pagers and cellular are not decoded.** They are left out on purpose (US law forbids intercepting them); cellular bands show only as spectrum.
 - **Nothing encrypted is ever decrypted.** Encrypted trunked calls show as "encrypted", encrypted meters are only counted, and digital drone video and control links show only as signals. Meshtastic is read only on its public default channel (whose key is published), or on your own channel if you type in your own key; other private channels and direct messages stay private.
 - **Key fobs are only shown as "pressed"** and **toll tags as activity**: time, channel and strength. Codes and tag IDs are never shown or kept.
-- **Nothing can change a traffic light.** The app only reads what a light broadcasts; cars' own safety messages on that channel are counted, never decoded.
 - Remote ID is a public broadcast meant to be received by anyone; analog FPV video and the other decoded services are unencrypted broadcasts.
 
 In the US, listening is generally legal, but don't share or act on private conversations you overhear. Check the rules where you live.

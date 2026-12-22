@@ -62,8 +62,6 @@ jobs:
           python tests/test_trunk_digital.py
           python tests/test_imbe.py
           python tests/test_scanner.py
-          python tests/test_zigbee.py
-          python tests/test_roadside.py
           python tests/test_displays.py
           python tests/test_gpu.py
           python tests/test_gpu_controls.py

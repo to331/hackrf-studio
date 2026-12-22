@@ -28,8 +28,6 @@ MODE_TEXT = {
     "FOB": "Railroad & vehicles tab: key fob presses (no codes)",
     "TRUNK": "Trunking tab: control channel, talkgroups and call log",
     "CAM": "Camera finder tab: video transmitters and Wi-Fi cameras",
-    "V2X": "Traffic & roadside tab: smart traffic lights (5.9 GHz)",
-    "ZIGBEE": "Traffic & roadside tab: road sensors and Zigbee devices",
     "GPS": "Spectrum view (GPS is below the noise; it only shows as a slight rise)",
 }
 
@@ -62,8 +60,6 @@ DECODER_TEXT = {
     "FOB": "Railroad & vehicles tab: key fob presses (no codes)",
     "TRUNK": "Trunking tab: control channel, talkgroups and call log",
     "CAM": "Camera finder tab: video transmitters and Wi-Fi cameras",
-    "V2X": "Traffic & roadside tab: smart traffic lights (5.9 GHz)",
-    "ZIGBEE": "Traffic & roadside tab: road sensors and Zigbee devices",
 }
 
 

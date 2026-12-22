@@ -10,7 +10,7 @@ Item format: [MHz, mode, name, note, {options}]
            FPV                    - analog FPV video viewer (20 Msps)
            RID                    - drone Remote ID receiver (Bluetooth / Wi-Fi), to the map
            VIEW                   - spectrum/waterfall only
-           SENSOR METER SONDE ACARS LORA WXSAT EOT RAIL PTC TOLL FOB TRUNK CAM V2X ZIGBEE
+           SENSOR METER SONDE ACARS LORA WXSAT EOT RAIL PTC TOLL FOB TRUNK CAM
                                   - open that receiver's tab and start it on the frequency
            GPS                    - spectrum view of a satellite navigation signal
   options  bw    channel filter width, Hz
@@ -394,18 +394,6 @@ cat("Vehicles", [
     [915.75, "TOLL", "Toll tag readers (E-ZPass, I-PASS) 915 MHz", "Activity only, never tag IDs"],
     [457.9375, "EOT", "Train End-of-Train device (at crossings)", ""],
 ], "Cars and roads. Receive-only: the app never keeps fob codes or toll tag IDs.")
-
-# ---------------------------------------------------------------------------
-cat("Traffic lights and roadside", [
-    [5915.0, "V2X", "Smart traffic lights, 5905-5925 MHz (SPaT, MAP)", "Colors and countdowns, where a light has a "
-     "5.9 GHz roadside unit"],
-    [5920.0, "V2X", "Smart traffic lights, 10 MHz channel 5915-5925", ""],
-    [5910.0, "V2X", "Smart traffic lights, 10 MHz channel 5905-5915", ""],
-    [5900.0, "V2X", "Smart traffic lights, 10 MHz channel 5895-5905", ""],
-    [2412.5, "ZIGBEE", "Wireless road sensors, street lights, Zigbee", "Lists devices on channels 11-26"],
-    [1.61, "AM", "Highway advisory radio 1610 AM", "Low power; tune in near the signs that announce it"],
-    rng(1.62, 1.70, 10, "AM", "Highway advisory radio 1620-1700 AM (scan)", ""),
-], "Receive only: the app can show a traffic light's broadcast but never change the light.")
 
 # ---------------------------------------------------------------------------
 cat("Sensors", [
