@@ -126,6 +126,7 @@ jobs:
           python tests/test_gpu.py
           python tests/test_gpu_controls.py
           python -c "import cupy; print('CuPy', cupy.__version__)"
+          python -c "import cupy.fft, importlib.util as u; print('nvmath cuFFT bindings:', u.find_spec('nvmath.bindings.cycufft') is not None)"
           python -c "import pynvml, psutil; print('NVML and psutil bundled')"
 
       - name: Check tag matches app version

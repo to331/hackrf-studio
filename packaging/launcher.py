@@ -292,7 +292,24 @@ def _self_test(out_path: str) -> int:
             if not os.path.isfile(os.path.join(base, "cuda", "include", "cuda_runtime.h")):
                 raise RuntimeError("CUDA headers missing")
             import cupy
-            return f"CuPy {cupy.__version__}, CUDA libraries bundled"
+            import importlib.util
+            # every module CuPy imports by name at run time (listed when the bundle was built)
+            mods = ["cupy.fft", "cupy.cuda.cufft"]
+            lst = os.path.join(base, "gpu_modules.txt")
+            if os.path.isfile(lst):
+                with open(lst, encoding="utf-8") as f:
+                    mods += [ln.strip() for ln in f if ln.strip()]
+            gone = []
+            for m in mods:
+                try:
+                    if importlib.util.find_spec(m) is None:
+                        gone.append(m)
+                except ModuleNotFoundError:
+                    gone.append(m)
+            if gone:
+                raise RuntimeError(f"modules missing from the bundle: {gone}")
+            import cupy.fft  # noqa: F401
+            return f"CuPy {cupy.__version__}, CUDA libraries and {len(mods)} lazy modules bundled"
         check("CuPy and CUDA libraries", cuda_bundle)
 
         def gpu_device():

@@ -55,7 +55,9 @@ gpu_hidden = []
 if GPU:
     import json
     from PyInstaller.utils.hooks import collect_all
-    for pkg in ("cupy", "cupyx", "cupy_backends", "fastrlock", "cuda.bindings", "cuda.pathfinder"):
+    # nvmath: conda-forge's CuPy 14.3+ does its FFTs through nvmath-python's cuFFT bindings
+    # (0.10.0 shipped without it: "No module named 'nvmath.bindings.cycufft'").
+    for pkg in ("cupy", "cupyx", "cupy_backends", "fastrlock", "cuda.bindings", "cuda.pathfinder", "nvmath"):
         try:
             d, b, h = collect_all(pkg)
         except Exception as e:  # noqa: BLE001
@@ -65,6 +67,33 @@ if GPU:
         binaries += b
         gpu_hidden += h
     gpu_hidden += ["graphlib"]          # stdlib module CuPy imports lazily
+    # Modules CuPy's compiled code imports by name (nvmath.*, cuda.bindings.*): bundle them and list
+    # them for the bundle's --self-test, so a missing one fails the build instead of the user's PC.
+    import re, importlib.util
+    lazy = set()
+    try:
+        import cupy as _cp
+        for dp, _dn, fns in os.walk(os.path.dirname(_cp.__file__)):
+            for fn in fns:
+                if fn.endswith((".py", ".pyd", ".so")):
+                    with open(os.path.join(dp, fn), "rb") as f:
+                        data = f.read()
+                    for m in re.findall(rb"(?:nvmath|cuda\.bindings)(?:\.[A-Za-z_]\w*)+", data):
+                        name = m.decode()
+                        try:
+                            if importlib.util.find_spec(name) is not None:
+                                lazy.add(name)
+                        except Exception:  # noqa: BLE001 - parent package missing, or not a module
+                            pass
+    except Exception as e:  # noqa: BLE001
+        print("lazy-import scan failed:", e)
+    print("CuPy lazy imports:", sorted(lazy))
+    gpu_hidden += sorted(lazy)
+    lazy_txt = os.path.join(ROOT, "build", "gpu_modules.txt")
+    os.makedirs(os.path.dirname(lazy_txt), exist_ok=True)
+    with open(lazy_txt, "w", encoding="utf-8") as f:
+        f.write("\n".join(sorted(lazy)) + "\n")
+    datas.append((lazy_txt, "."))
     gpu_hidden += ["pynvml"]            # nvidia-ml-py: the status bar's GPU load monitor (optional)
     # CUDA runtime, cuFFT, NVRTC (+ nvJitLink) DLLs into cuda/bin, their headers into cuda/include
     # (CuPy compiles its GPU kernels at run time and needs the headers for that).
