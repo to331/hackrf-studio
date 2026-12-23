@@ -294,9 +294,10 @@ def _self_test(out_path: str) -> int:
             if not os.path.isfile(os.path.join(base, "cuda", "include", "cuda_runtime.h")):
                 raise RuntimeError("CUDA headers missing")
             import cupy
+            import importlib
             import importlib.util
             # every module CuPy imports by name at run time (listed when the bundle was built)
-            mods = ["cupy.fft", "cupy.cuda.cufft"]
+            mods = ["cupy.fft", "cupy.cuda.cufft", "cuda.core"]
             lst = os.path.join(base, "gpu_modules.txt")
             if os.path.isfile(lst):
                 with open(lst, encoding="utf-8") as f:
@@ -310,7 +311,19 @@ def _self_test(out_path: str) -> int:
                     gone.append(m)
             if gone:
                 raise RuntimeError(f"modules missing from the bundle: {gone}")
-            import cupy.fft  # noqa: F401
+            # A module can be present but broken (0.11.0: cuda.core without its _build_info
+            # extension), so really import the ones CuPy's FFT path needs. The build server has
+            # no NVIDIA driver, so an error about the driver itself is expected and allowed.
+            broken = []
+            for m in ("cupy.fft", "cuda.core", "nvmath.bindings.cycufft", "nvmath.fft"):
+                try:
+                    importlib.import_module(m)
+                except Exception as e:  # noqa: BLE001
+                    msg = f"{type(e).__name__}: {e}"
+                    if not any(k in msg.lower() for k in ("nvcuda", "driver", "libcuda")):
+                        broken.append(f"{m} ({msg[:200]})")
+            if broken:
+                raise RuntimeError(f"modules that don't import: {broken}")
             return f"CuPy {cupy.__version__}, CUDA libraries and {len(mods)} lazy modules bundled"
         check("CuPy and CUDA libraries", cuda_bundle)
 

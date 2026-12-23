@@ -628,6 +628,8 @@ class MainWindow(QtWidgets.QMainWindow):
         in 2 minutes with a growing pause; returns True while a recovery is under way."""
         if "stopped sending samples" not in msg or self._file_src() is not None:
             return False
+        if getattr(self, "_updating", False):      # never restart the radio while an update downloads
+            return False
         now = time.monotonic()
         tries = [t for t in getattr(self, "_recover_times", []) if now - t < 120]
         if len(tries) >= 3:
@@ -1139,7 +1141,9 @@ class MainWindow(QtWidgets.QMainWindow):
             head = (f"<b>{i.name}</b> — {i.cores:,} CUDA cores (about), {i.memory_gb:.1f} GB, "
                     f"compute {i.sm}, CUDA {i.cuda}, driver {i.driver}")
         elif edition.IS_GPU:
-            head = f"<b>No usable NVIDIA graphics card</b>: {i.reason}.<br>Everything runs on the processor."
+            head = (f"<b>No usable NVIDIA graphics card</b>: {i.reason}<br>Everything runs on the processor, "
+                    "so the split settings below have no effect until the card works. "
+                    "<b>Copy details</b> puts the full check on the clipboard to send.")
         else:
             head = ("This is the standard edition, which runs everything on the processor. "
                     "<b>HackRF Studio GPU</b> (a separate download on the releases page) uses an NVIDIA card.")
@@ -1215,6 +1219,9 @@ class MainWindow(QtWidgets.QMainWindow):
         mf.addWidget(cores, r_ + 1, 0, 1, 3)
         mf.setColumnStretch(2, 1)
         mg.setEnabled(i.ok)
+        mg.setEnabled(i.ok)
+        if not i.ok:
+            mg.setToolTip("Needs a working NVIDIA card (see the message at the top).")
         v.addWidget(mg)
 
         def show_manual():
@@ -1310,6 +1317,19 @@ class MainWindow(QtWidgets.QMainWindow):
             fill()
         again.clicked.connect(remeasure)
         row.addWidget(again)
+        details = QtWidgets.QPushButton("Copy details")
+        details.setToolTip("Copies the step-by-step GPU check (driver, CUDA, which step failed) to the clipboard.")
+
+        def copy_details():
+            try:
+                with open(accel.probe_log_path(), encoding="utf-8") as f:
+                    text = f.read()
+            except OSError:
+                text = f"{i.name or 'no card'}: {i.reason or 'ok'}"
+            QtWidgets.QApplication.clipboard().setText(f"HackRF Studio {__version__} GPU check\n{text}")
+            self.status("GPU check copied: paste it into a message.", 6000)
+        details.clicked.connect(copy_details)
+        row.addWidget(details)
         if os.name == "nt":
             sc = QtWidgets.QPushButton("Create desktop icon")
             sc.clicked.connect(self.on_create_desktop_icon)
@@ -1454,6 +1474,10 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg.canceled.connect(lambda: setattr(self, "_dl_cancel", True))
         self._dl_dialog = dlg
         dest = os.path.join(updater.tempfile.gettempdir(), updater.ASSET_NAME)
+        # Tony: "the radio should never start during the download". Stop it, and keep it stopped
+        # (no start-up FM, no auto-recovery, Start greyed out) until the update is done or cancelled.
+        self._set_updating(True)
+        self._dl_t0, self._dl_last = time.monotonic(), (time.monotonic(), 0)
 
         def work():
             try:
@@ -1466,20 +1490,41 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._downloadDone.emit("", f"{type(e).__name__}: {e}")
         threading.Thread(target=work, daemon=True).start()
 
+    def _set_updating(self, on: bool, why: str = "while the update downloads") -> None:
+        self._updating = on
+        if on and self.start_btn.isChecked():
+            self.start_btn.setChecked(False)
+        self.start_btn.setEnabled(not on)
+        self.start_btn.setToolTip(f"The radio stays off {why}." if on else "")
+        self.status(f"Radio stopped {why}." if on else "Ready.", 0 if on else 4000)
+
+    def _release_for_firmware(self):
+        if self.start_btn.isChecked():
+            self.start_btn.setChecked(False)
+            self.status("Stopped the radio so its firmware can be read or updated.", 8000)
+
     def _on_download_progress(self, done: int, total: int):
         if total:
             self._dl_dialog.setValue(int(done * 100 / total))
-            self._dl_dialog.setLabelText(f"Downloading update… {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+            el = max(1e-3, time.monotonic() - getattr(self, "_dl_t0", time.monotonic()))
+            rate = done / el
+            left = (total - done) / rate if rate > 0 else 0
+            eta = f"about {left / 60:.0f} min left" if left >= 90 else f"about {left:.0f} s left"
+            self._dl_dialog.setLabelText(
+                f"Downloading update… {done / 1e6:.0f} of {total / 1e6:.0f} MB\n"
+                f"{rate / 1e6:.1f} MB/s, {eta}. The radio stays off until it's done.")
 
     def _on_download_done(self, new_dir: str, err: str):
         self._dl_dialog.close()
         if err:
+            self._set_updating(False)
             if not self._dl_cancel:
                 QtWidgets.QMessageBox.warning(self, "Update failed", err)
             return
         try:
             updater.launch_installer_and_quit(new_dir)
         except Exception as e:
+            self._set_updating(False)
             QtWidgets.QMessageBox.warning(self, "Update failed", f"{type(e).__name__}: {e}")
             return
         self.close()
@@ -2014,6 +2059,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.history.identified.connect(self._show_identified)
         self.history.saved.connect(lambda p: self.status(f"Saved {os.path.basename(p)}", 8000))
         self.tabs.addTab(self.history, "⏪ History")
+        from .firmware_view import FirmwareView
+        self.firmware = FirmwareView()
+        self.firmware.releaseRadio.connect(self._release_for_firmware)
+        self.firmware.busyChanged.connect(lambda on: self._set_updating(on, "while the radio's firmware is read "
+                                                                            "or written"))
+        self.tabs.addTab(self.firmware, "🔧 Firmware")
         self._replay_dialogs = []
 
     def _build_meters_tab(self):
@@ -3825,6 +3876,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.pause_btn.setChecked(True)
 
     def closeEvent(self, ev):
+        fwv = getattr(self, "firmware", None)
+        if fwv is not None and not fwv.shutdown():
+            QtWidgets.QMessageBox.warning(self, "Firmware update running",
+                                          "A firmware update is being written. Wait until it says it's done, "
+                                          "then close the app.")
+            ev.ignore()
+            return
         self.stop_flowgraph()
         if getattr(self, "tv", None) is not None:
             self.tv.stop()

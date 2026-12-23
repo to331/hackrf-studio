@@ -528,6 +528,8 @@ def maybe_start_fm(win, present=hackrf_present) -> str:
     ctl = getattr(win, "display", None)
     if ctl is None or not ctl.opts.start_fm:
         return "off"
+    if getattr(win, "_updating", False):          # never start the radio during an update download
+        return "busy"
     if win.start_btn.isChecked() or win.src_combo.currentData() != "hackrf" or win.file_info is not None:
         return "busy"
     if not present():

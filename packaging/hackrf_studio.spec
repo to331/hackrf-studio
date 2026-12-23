@@ -32,7 +32,9 @@ for pattern in ("SoapySDR*.dll", "hackrf*.dll", "libusb-1.0*.dll", "libwinpthrea
     for f in glob.glob(os.path.join(lib_bin, pattern)):
         binaries.append((f, "."))
 # hackrf_info.exe is handy for checking the radio on a new PC.
-for tool in ("hackrf_info.exe",):
+# Firmware tab: the vendors' own tools read and write radio firmware (whichever the conda env has).
+for tool in ("hackrf_info.exe", "hackrf_spiflash.exe", "LimeUtil.exe", "bladeRF-cli.exe",
+             "airspy_info.exe", "airspy_spiflash.exe", "airspyhf_info.exe"):
     p = os.path.join(lib_bin, tool)
     if os.path.exists(p):
         binaries.append((p, "tools"))
@@ -57,8 +59,9 @@ if GPU:
     import json
     from PyInstaller.utils.hooks import collect_all
     # nvmath: conda-forge's CuPy 14.3+ does its FFTs through nvmath-python's cuFFT bindings
-    # (0.10.0 shipped without it: "No module named 'nvmath.bindings.cycufft'").
-    for pkg in ("cupy", "cupyx", "cupy_backends", "fastrlock", "cuda.bindings", "cuda.pathfinder", "nvmath"):
+    # (0.10.0 shipped without it: "No module named 'nvmath.bindings.cycufft'"), and CuPy/nvmath import
+    # cuda.core, whose _build_info extension 0.11.0 shipped without ("This cuda.core has not been built").
+    for pkg in ("cupy", "cupyx", "cupy_backends", "fastrlock", "cuda.bindings", "cuda.pathfinder", "cuda.core", "nvmath"):
         try:
             d, b, h = collect_all(pkg)
         except Exception as e:  # noqa: BLE001
@@ -70,16 +73,22 @@ if GPU:
     gpu_hidden += ["graphlib"]          # stdlib module CuPy imports lazily
     # Modules CuPy's compiled code imports by name (nvmath.*, cuda.bindings.*): bundle them and list
     # them for the bundle's --self-test, so a missing one fails the build instead of the user's PC.
-    import re, importlib.util
+    import re, importlib, importlib.util
     lazy = set()
     try:
         import cupy as _cp
-        for dp, _dn, fns in os.walk(os.path.dirname(_cp.__file__)):
+        roots = [os.path.dirname(_cp.__file__)]
+        for extra in ("nvmath", "cuda.core"):
+            try:
+                roots.append(os.path.dirname(importlib.import_module(extra).__file__))
+            except Exception as e:  # noqa: BLE001
+                print("lazy-import scan: can't import", extra, e)
+        for dp, _dn, fns in (w for r in roots for w in os.walk(r)):
             for fn in fns:
                 if fn.endswith((".py", ".pyd", ".so")):
                     with open(os.path.join(dp, fn), "rb") as f:
                         data = f.read()
-                    for m in re.findall(rb"(?:nvmath|cuda\.bindings)(?:\.[A-Za-z_]\w*)+", data):
+                    for m in re.findall(rb"(?:nvmath|cuda\.(?:bindings|core|pathfinder))(?:\.[A-Za-z_]\w*)*", data):
                         name = m.decode()
                         try:
                             if importlib.util.find_spec(name) is not None:
@@ -128,7 +137,7 @@ a = Analysis(
     hiddenimports=["SoapySDR", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
                    "sounddevice", "scipy.signal", "scipy.special", "scipy.ndimage", "openpyxl",
                    "hackrf_studio.fpv", "hackrf_studio.decoders.ble", "hackrf_studio.decoders.wifi",
-                   "hackrf_studio.decoders.remoteid", "hackrf_studio.drones", "hackrf_studio.avi",
+                   "hackrf_studio.decoders.remoteid", "hackrf_studio.firmware", "hackrf_studio.firmware_view", "hackrf_studio.drones", "hackrf_studio.avi",
                    "hackrf_studio.fpvscan", "hackrf_studio.decoders.lrpt", "hackrf_studio.decoders.lrpt_demod",
                    "hackrf_studio.decoders.lrpt_fec", "hackrf_studio.decoders.lrpt_jpeg",
                    "hackrf_studio.decoders.lrpt_link", "hackrf_studio.decoders.lora",

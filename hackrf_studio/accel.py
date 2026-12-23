@@ -63,17 +63,65 @@ def _sm_cores(major: int, minor: int) -> int:
             (10, 0): 128, (12, 0): 128}.get((major, minor), 128)
 
 
+def _nvml_driver() -> str:
+    """The NVIDIA display driver version from NVML (works even when CUDA doesn't), or ''."""
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        try:
+            v = pynvml.nvmlSystemGetDriverVersion()
+            return v.decode() if isinstance(v, bytes) else str(v)
+        finally:
+            pynvml.nvmlShutdown()
+    except Exception:  # noqa: BLE001 - no NVML, no card
+        return ""
+
+
+def probe_log_path() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "HackRF Studio", "gpu-check.log")
+
+
+def _write_probe_log(lines: list[str]) -> None:
+    try:
+        p = probe_log_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+
+
+_STEP_HELP = {
+    "load CuPy": "a part of the GPU edition is missing from this download",
+    "find the card": "the NVIDIA driver is missing or too old for CUDA 12.9: install the newest "
+                     "NVIDIA driver (GeForce Experience / nvidia.com) and restart the PC",
+    "read the card": "the NVIDIA driver didn't answer: restart the PC, then update the NVIDIA driver",
+    "run a GPU kernel": "the driver couldn't run the app's GPU code: update the NVIDIA driver",
+    "run a GPU FFT": "cuFFT (NVIDIA's FFT library) didn't load or run: update the NVIDIA driver; if that "
+                     "doesn't help, send the details from the GPU window",
+}
+
+
 def _probe() -> GpuInfo:
+    """Check the card one step at a time, so the GPU window can say exactly which step failed and why.
+    Every step is also written to gpu-check.log (Tools > GPU acceleration > Copy details)."""
     if os.environ.get("HACKRF_STUDIO_NO_GPU"):
         return GpuInfo(reason="turned off (HACKRF_STUDIO_NO_GPU)")
+    import traceback
+    drv_nvml = _nvml_driver()
+    log = [f"NVIDIA driver (NVML): {drv_nvml or 'not found'}",
+           f"CUDA_PATH={os.environ.get('CUDA_PATH', '')}", f"CUDA_HOME={os.environ.get('CUDA_HOME', '')}"]
+    step = "load CuPy"
+    info = GpuInfo()
     try:
-        import cupy as cp  # noqa: F401
-    except Exception as e:  # noqa: BLE001 - not the GPU edition, or broken CUDA libraries
-        return GpuInfo(reason=f"CuPy isn't available ({type(e).__name__}: {e})"[:300])
-    try:
+        import cupy as cp
+        log.append(f"CuPy {cp.__version__}")
+        step = "find the card"
         n = cp.cuda.runtime.getDeviceCount()
         if n < 1:
-            return GpuInfo(reason="no NVIDIA graphics card found")
+            raise RuntimeError("no NVIDIA graphics card found")
+        step = "read the card"
         dev = cp.cuda.Device(0)
         props = cp.cuda.runtime.getDeviceProperties(0)
         name = props["name"].decode() if isinstance(props["name"], bytes) else str(props["name"])
@@ -83,15 +131,25 @@ def _probe() -> GpuInfo:
         info = GpuInfo(ok=True, name=name, memory_gb=dev.mem_info[1] / 2 ** 30,
                        cuda=f"{rt // 1000}.{rt % 1000 // 10}", driver=f"{drv // 1000}.{drv % 1000 // 10}",
                        sm=f"{major}.{minor}", cores=int(props["multiProcessorCount"]) * _sm_cores(major, minor))
-        # a tiny job proves the driver, cuFFT and the kernel compiler all work
+        log.append(f"card: {name}, compute {major}.{minor}, CUDA runtime {info.cuda}, driver supports CUDA {info.driver}")
+        step = "run a GPU kernel"
         a = cp.arange(1024, dtype=cp.float32)
+        if abs(float((a * 2).sum().get()) - 1047552.0) > 1.0:
+            raise RuntimeError("GPU arithmetic gave a wrong answer")
+        step = "run a GPU FFT"
         f = cp.fft.fft(a.astype(cp.complex64))
         if abs(float(cp.abs(f[0]).get()) - 523776.0) > 1.0:
             raise RuntimeError("GPU FFT gave a wrong answer")
         cp.cuda.Stream.null.synchronize()
+        log.append("all checks passed")
+        _write_probe_log(log)
         return info
-    except Exception as e:  # noqa: BLE001 - old driver, no card, ...
-        return GpuInfo(reason=f"the NVIDIA card couldn't be used ({type(e).__name__}: {e})"[:300])
+    except Exception as e:  # noqa: BLE001 - old driver, no card, missing library, ...
+        log += [f"FAILED at: {step}", traceback.format_exc()]
+        _write_probe_log(log)
+        drv_txt = f" Driver {drv_nvml}." if drv_nvml else ""
+        return GpuInfo(reason=(f"couldn't {step} ({type(e).__name__}: {str(e)[:160]}). "
+                               f"Likely fix: {_STEP_HELP.get(step, 'update the NVIDIA driver')}.{drv_txt}")[:500])
 
 
 def info() -> GpuInfo:

@@ -64,6 +64,8 @@ jobs:
           python tests/test_scanner.py
           python tests/test_usdata.py
           python tests/test_displays.py
+          python tests/test_firmware.py
+          python tests/test_update_guard.py
           python tests/test_gpu.py
           python tests/test_gpu_controls.py
 
