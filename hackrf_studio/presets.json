@@ -3127,6 +3127,279 @@
      ""
     ],
     [
+     39.46,
+     "NFM",
+     "LLAW1 (law enforcement, VHF low)",
+     ""
+    ],
+    [
+     39.48,
+     "NFM",
+     "LFIRE2 (fire, VHF low)",
+     ""
+    ],
+    [
+     45.86,
+     "NFM",
+     "LLAW3 (law enforcement, VHF low)",
+     ""
+    ],
+    [
+     45.88,
+     "NFM",
+     "LFIRE4 (fire, VHF low)",
+     ""
+    ],
+    [
+     161.85,
+     "NFM",
+     "VTAC17",
+     "Inland counties only; a marine channel near water"
+    ],
+    [
+     769.74375,
+     "NFM",
+     "7TAC55 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     770.24375,
+     "NFM",
+     "7TAC56 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     770.99375,
+     "NFM",
+     "7GTAC57 (700 MHz, other public safety)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     770.89375,
+     "NFM",
+     "7MOB59 (700 MHz, mobile repeater)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     770.39375,
+     "NFM",
+     "7LAW61 (700 MHz, law)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     770.49375,
+     "NFM",
+     "7LAW62 (700 MHz, law)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     769.89375,
+     "NFM",
+     "7FIRE63 (700 MHz, fire)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     769.99375,
+     "NFM",
+     "7FIRE64 (700 MHz, fire)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     769.39375,
+     "NFM",
+     "7MED65 (700 MHz, EMS)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     769.49375,
+     "NFM",
+     "7MED66 (700 MHz, EMS)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     770.74375,
+     "NFM",
+     "7DATA69 (700 MHz, data)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.25625,
+     "NFM",
+     "7CALL70 (700 MHz, calling)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.10625,
+     "NFM",
+     "7TAC71 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.60625,
+     "NFM",
+     "7TAC72 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.10625,
+     "NFM",
+     "7TAC73 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.60625,
+     "NFM",
+     "7TAC74 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.75625,
+     "NFM",
+     "7TAC75 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.25625,
+     "NFM",
+     "7TAC76 (700 MHz, digital)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.85625,
+     "NFM",
+     "7GTAC77 (700 MHz, other public safety)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.50625,
+     "NFM",
+     "7MOB79 (700 MHz, mobile repeater)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.00625,
+     "NFM",
+     "7LAW81 (700 MHz, law)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.35625,
+     "NFM",
+     "7LAW82 (700 MHz, law)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.50625,
+     "NFM",
+     "7FIRE83 (700 MHz, fire)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.85625,
+     "NFM",
+     "7FIRE84 (700 MHz, fire)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.00625,
+     "NFM",
+     "7MED86 (700 MHz, EMS)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     773.35625,
+     "NFM",
+     "7MED87 (700 MHz, EMS)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
+     774.75625,
+     "NFM",
+     "7DATA89 (700 MHz, data)",
+     "",
+     {
+      "ext": "SDRTrunk, DSD+"
+     }
+    ],
+    [
      150.8,
      "NFM",
      "VHF-high scan (150.8-162 MHz)",

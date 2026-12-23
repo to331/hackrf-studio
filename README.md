@@ -41,6 +41,8 @@
 - Follows calls with audio for **P25 Phase 1** and analog systems (SmartNet, EDACS, LTR, MPT 1327, conventional FM); shows DMR, NXDN and TETRA calls without audio
 - Imports Uniden Sentinel favorites and RadioReference CSVs, and **finds control channels by itself**
 - Found control channels are saved in a list; one tap locks the scanner onto one
+- **US list** built in: trunked public safety and business systems, railroad base stations, airports and ham repeaters near you, by state or by name. Pick a trunked system and the app finds its control channel
+- Ready-to-scan lists: NOAA weather, marine, railroad, airband, FRS/GMRS, MURS, public safety interop and ham calling
 
 ### 🌡 Sensors, meters and rail
 - **Sensors** on 433, 915 and 315 MHz: weather stations, thermometers, rain and wind gauges, tire-pressure (TPMS) sensors
@@ -187,4 +189,4 @@ Building the .exe, publishing a release and a map of the code are in **[docs/DEV
 
 ## Credits
 
-HackRF Studio stands on the shoulders of open-source radio work: [SoapySDR](https://github.com/pothosware/SoapySDR) and the HackRF tools (`hackrf_info`, `hackrf_sweep`) talk to the radio; [GNU Radio](https://www.gnuradio.org/) (radioconda) powers Digital TV and the flowgraph library; the map uses [Leaflet](https://leafletjs.com/) 1.9.4 with Esri and OpenStreetMap tiles; satellite orbits come from [CelesTrak](https://celestrak.org/); the utility-meter decoders were written from [rtlamr](https://github.com/bemasher/rtlamr)'s published packet formats. The GUI is [PySide6](https://doc.qt.io/qtforpython-6/) (Qt) with [pyqtgraph](https://www.pyqtgraph.org/) and [NumPy](https://numpy.org/). SDRplay's API is not bundled (its licence doesn't allow it); install it from sdrplay.com if you use an SDRplay radio.
+HackRF Studio stands on the shoulders of open-source radio work: [SoapySDR](https://github.com/pothosware/SoapySDR) and the HackRF tools (`hackrf_info`, `hackrf_sweep`) talk to the radio; [GNU Radio](https://www.gnuradio.org/) (radioconda) powers Digital TV and the flowgraph library; the map uses [Leaflet](https://leafletjs.com/) 1.9.4 with Esri and OpenStreetMap tiles; satellite orbits come from [CelesTrak](https://celestrak.org/); the US list is built from public [FCC license](https://www.fcc.gov/uls/transactions/daily-weekly) and [FAA airport](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/) files and [HearHam](https://hearham.com/)'s open repeater list; the utility-meter decoders were written from [rtlamr](https://github.com/bemasher/rtlamr)'s published packet formats. The GUI is [PySide6](https://doc.qt.io/qtforpython-6/) (Qt) with [pyqtgraph](https://www.pyqtgraph.org/) and [NumPy](https://numpy.org/). SDRplay's API is not bundled (its licence doesn't allow it); install it from sdrplay.com if you use an SDRplay radio.

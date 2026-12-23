@@ -1976,6 +1976,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tscan.findRequested.connect(self.start_ccfind)
         self.tscan.findStopRequested.connect(lambda: self._stop_kind("ccfind", self.tscan))
         self.tscan.alertRaised.connect(self._on_scan_alert)
+        self.tscan.tuneRequested.connect(self._tune_station)
+        self.tscan.preload_lists()
         self.tabs.insertTab(self.tabs.indexOf(self.trunk), self.tscan, "📟 Trunk scanner")
         self.eot_tracker, self.clip_tracker, self.act_tracker = E.EotTracker(), RR.ClipTracker(), ACT.ActivityTracker()
         self.rail = RailView(self.eot_tracker, self.clip_tracker, self.act_tracker, self.settings)
@@ -2056,6 +2058,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.tray.showMessage(edition.APP_NAME, str(ev.get("text", "")))
         except Exception:  # noqa: BLE001
             pass
+
+    def _tune_station(self, hz: float, mode: str, name: str):
+        """Tune from the trunk scanner's US list: listen there, whatever the radio was doing."""
+        self.on_preset(Preset(hz, mode, name))
+        if self.engine.source is None:
+            self.start_btn.setChecked(True)
 
     def start_trunkscan(self):
         from . import trunkscan as TS

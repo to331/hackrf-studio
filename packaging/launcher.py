@@ -202,7 +202,9 @@ def _self_test(out_path: str) -> int:
         assert scanlib.ScanDatabase and sentinel_import.parse_hpd and p25_voice.P25VoiceReceiver
         names = trunkscan.available_protocols()
         assert len(imbe.ImbeDecoder().decode(imbe.silence_frame())) == 160
-        return "trunk scanner, P25 voice, protocols: " + ", ".join(str(n) for n in names)
+        from hackrf_studio import usdata
+        assert len(usdata.Stations().rows) > 50000 and usdata.ready_lists()
+        return "trunk scanner, US list, P25 voice, protocols: " + ", ".join(str(n) for n in names)
 
     def meters():
         from hackrf_studio.decoders import meters as M
@@ -224,7 +226,7 @@ def _self_test(out_path: str) -> int:
     def data():
         import hackrf_studio
         base = os.path.dirname(hackrf_studio.__file__)
-        for rel in ("presets.json", os.path.join("web", "map.html"), os.path.join("web", "app_icon.png"),
+        for rel in ("presets.json", "us_stations.json.gz", os.path.join("web", "map.html"), os.path.join("web", "app_icon.png"),
                     os.path.join("web", "leaflet", "leaflet.js")):
             if not os.path.exists(os.path.join(base, rel)):
                 raise FileNotFoundError(rel)
