@@ -88,6 +88,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowTitle(f"{edition.APP_NAME} {__version__}  (receive only)")
         self.resize(1400, 860)
         self.settings = edition.settings()
+        # Tony: always start in the Professional style (the Style menu still switches while running)
+        self._style_was = self.settings.value("style", None)
+        self.settings.setValue("style", styles.DEFAULT)
 
         self.audio = AudioOutput()
         self.engine = RadioEngine(self.audio)
@@ -134,7 +137,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sim_cap = 4e6          # the simulator runs at up to 4 Msps, except in the 20 Msps drone modes
         self._video_hz: float | None = None
         self._scan_then_watch = False
-        self.tabs = QtWidgets.QTabWidget()
+        from .grouped_tabs import GroupedTabs
+        self.tabs = GroupedTabs()
         self.tabs.addTab(self.view, "Spectrum && waterfall")
         self.tabs.addTab(self.aircraft, "🗺 Map (aircraft, ships, APRS, drones)")
         self.tabs.addTab(self.fpv_view, "📹 FPV video")
@@ -181,9 +185,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(4000, lambda: self.check_updates(quiet=True))
 
         self._start_gpu()
-        if (self.settings.value("style", styles.DEFAULT) != styles.DEFAULT
-                and self.settings.value("window_state") is None):
-            self.apply_style_layout()
+        if self._style_was not in (None, styles.DEFAULT, "standard"):
+            self.apply_style_layout()     # last run ended in another style's layout: put the panels back
         self.apply_look()
         if edition.should_offer_shortcuts(self.settings):
             QtCore.QTimer.singleShot(1500, self._offer_shortcuts)
@@ -439,7 +442,16 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll = QtWidgets.QScrollArea()
         scroll.setWidget(panel)
         scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(340)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        for cb in panel.findChildren(QtWidgets.QComboBox):   # long entries mustn't widen the panel
+            cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(10)
+        panel.adjustSize()
+        scroll.setMinimumWidth(max(340, panel.minimumSizeHint().width()
+                                   + scroll.verticalScrollBar().sizeHint().width() + 4))
+        from .fold import make_foldable
+        make_foldable(panel, self.settings)
         dock = QtWidgets.QDockWidget("Controls")
         dock.setObjectName("controls")
         dock.setFeatures(QtWidgets.QDockWidget.DockWidgetMovable | QtWidgets.QDockWidget.DockWidgetFloatable)
@@ -1141,8 +1153,8 @@ class MainWindow(QtWidgets.QMainWindow):
             head = (f"<b>{i.name}</b> — {i.cores:,} CUDA cores (about), {i.memory_gb:.1f} GB, "
                     f"compute {i.sm}, CUDA {i.cuda}, driver {i.driver}")
         elif edition.IS_GPU:
-            head = (f"<b>No usable NVIDIA graphics card</b>: {i.reason}<br>Everything runs on the processor, "
-                    "so the split settings below have no effect until the card works. "
+            head = ("<b>The graphics card isn't being used.</b> Everything runs on the processor for now, "
+                    "so the GPU settings are hidden until the card works. "
                     "<b>Copy details</b> puts the full check on the clipboard to send.")
         else:
             head = ("This is the standard edition, which runs everything on the processor. "
@@ -1150,6 +1162,12 @@ class MainWindow(QtWidgets.QMainWindow):
         lbl = QtWidgets.QLabel(head)
         lbl.setWordWrap(True)
         v.addWidget(lbl)
+        if edition.IS_GPU and not i.ok:
+            why = QtWidgets.QLabel(f"Reason: {i.reason}")
+            why.setWordWrap(True)
+            why.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+            why.setStyleSheet("color: #9e9e9e; font-size: 9pt")
+            v.addWidget(why)
         live = QtWidgets.QLabel("")
         live.setStyleSheet("color: #9e9e9e")
         v.addWidget(live)
@@ -1218,10 +1236,6 @@ class MainWindow(QtWidgets.QMainWindow):
         cores.setStyleSheet("color: #9e9e9e")
         mf.addWidget(cores, r_ + 1, 0, 1, 3)
         mf.setColumnStretch(2, 1)
-        mg.setEnabled(i.ok)
-        mg.setEnabled(i.ok)
-        if not i.ok:
-            mg.setToolTip("Needs a working NVIDIA card (see the message at the top).")
         v.addWidget(mg)
 
         def show_manual():
@@ -1268,6 +1282,10 @@ class MainWindow(QtWidgets.QMainWindow):
         v.addWidget(table, 1)
         status = QtWidgets.QLabel("")
         v.addWidget(status)
+        if not i.ok:                     # nothing to split or time without a card: keep the window short
+            for w_ in (on, note, mg, table, status):
+                w_.hide()
+            dlg.resize(640, dlg.sizeHint().height())
 
         def fill():
             d = accel.decisions()

@@ -78,7 +78,9 @@ if GPU:
     try:
         import cupy as _cp
         roots = [os.path.dirname(_cp.__file__)]
-        for extra in ("nvmath", "cuda.core"):
+        # cuda.core too (0.11.0 lacked its _build_info). Not all of nvmath: its device/sparse/linalg parts
+        # load libraries (mathdx, cuBLASLt) this app never bundles or uses.
+        for extra in ("cuda.core",):
             try:
                 roots.append(os.path.dirname(importlib.import_module(extra).__file__))
             except Exception as e:  # noqa: BLE001

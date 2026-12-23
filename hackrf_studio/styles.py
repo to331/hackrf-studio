@@ -33,6 +33,10 @@ class Style:
 
 STYLES = [
     Style("standard", "Standard", "The usual layout: controls on the left, frequency list on the right."),
+    Style("professional", "Professional",
+          "Clean and quiet, like a lab instrument's software: flat panels, thin dividers, small caps section "
+          "headings, underlined tabs and one accent colour for what's selected or running.",
+          controls="left", freqs="right", tabs="north", readout_pt=8, font="Segoe UI"),
     Style("dispatch", "Dispatch console",
           "Like a dispatcher's console: the channel list on the left, big console buttons, the radio's "
           "controls on the right and the tabs down the side.",
@@ -64,7 +68,7 @@ STYLES = [
           controls="left", freqs="right", tabs="west", readout_pt=12, font="Bahnschrift Condensed"),
 ]
 BY_KEY = {s.key: s for s in STYLES}
-DEFAULT = "standard"
+DEFAULT = "professional"   # the app always starts in this style (Tony, 2026-12-23)
 
 
 def get(key: str | None) -> Style:
@@ -387,7 +391,45 @@ QStatusBar {{ background: #000; color: {sky}; }}
 """
 
 
-_QSS = {"dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
+def _professional(s: Skin) -> str:
+    edge = _mix(s.window, s.text, 0.14)
+    panel = _mix(s.window, s.base, 0.5)
+    dim = _mix(s.window, s.text, 0.6)
+    btn = _mix(s.window, s.text, 0.07)
+    btn_hi = _mix(s.window, s.text, 0.13)
+    return f"""
+QMainWindow::separator {{ background: {edge}; width: 1px; height: 1px; }}
+QDockWidget::title {{ background: {panel}; padding: 6px 8px; border-bottom: 1px solid {edge}; }}
+QGroupBox {{ border: 0; border-top: 1px solid {edge}; margin-top: 18px; padding-top: 10px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 0; padding: 0 6px 0 0; color: {dim};
+    font-size: 8pt; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }}
+QPushButton, QToolButton {{ background: {btn}; border: 1px solid {edge}; border-radius: 4px;
+    padding: 5px 12px; min-height: 20px; }}
+QPushButton:hover, QToolButton:hover {{ background: {btn_hi}; }}
+QPushButton:checked, QPushButton:pressed {{ background: {s.accent}; color: {s.accent_text}; border-color: {s.accent}; }}
+QPushButton:disabled {{ color: {dim}; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {s.base}; border: 1px solid {edge}; border-radius: 4px;
+    padding: 3px 6px; min-height: 20px; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border-color: {s.accent}; }}
+QTabWidget::pane {{ border: 0; border-top: 1px solid {edge}; }}
+QTabBar::tab {{ background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 7px 14px; }}
+QTabBar::tab:hover {{ background: {btn}; }}
+QTabBar::tab:selected {{ border-bottom: 2px solid {s.accent}; font-weight: 600; }}
+QTabWidget#subtabs QTabBar::tab {{ padding: 5px 12px; font-size: 9pt; }}
+QSlider::groove:horizontal {{ height: 4px; background: {edge}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {s.accent}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {s.text}; width: 12px; margin: -5px 0; border-radius: 6px; }}
+QHeaderView::section {{ background: {panel}; color: {dim}; border: 0; border-bottom: 1px solid {edge};
+    padding: 5px 6px; font-weight: 600; }}
+QTableView, QTreeView, QListView {{ border: 1px solid {edge}; gridline-color: {edge}; }}
+QStatusBar {{ border-top: 1px solid {edge}; }}
+QScrollBar:vertical {{ width: 10px; background: transparent; }}
+QScrollBar::handle:vertical {{ background: {edge}; border-radius: 5px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+"""
+
+
+_QSS = {"professional": _professional, "dispatch": _dispatch, "military": _military, "hacker": _hacker, "steampunk": _steampunk,
         "analog": _analog, "vintage_chrome": _vintage_chrome, "vintage_aluminum": _vintage_aluminum,
         "vintage_walnut": _vintage_walnut, "starship": _starship}
 

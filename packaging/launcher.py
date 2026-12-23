@@ -309,6 +309,8 @@ def _self_test(out_path: str) -> int:
                         gone.append(m)
                 except ModuleNotFoundError:
                     gone.append(m)
+                except Exception as e:  # noqa: BLE001 - a parent package that loads an unbundled library
+                    gone.append(f"{m} ({type(e).__name__}: {str(e)[:120]})")
             if gone:
                 raise RuntimeError(f"modules missing from the bundle: {gone}")
             # A module can be present but broken (0.11.0: cuda.core without its _build_info
