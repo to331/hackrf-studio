@@ -373,6 +373,7 @@ class ScanDatabase:
         self.imports: list[dict] = []                # [{"kind": "sentinel", "path": ..., "stamps": {...}}]
         self.control_channels: list[dict] = []       # found by the finder: {"freq", "protocol", "name", "first", "last", "snr_db"}
         self.cc_lock: float | None = None            # Hz: the scanner stays on this control channel only
+        self.ready_lists = 0                         # version of the nationwide lists already added (usdata.py)
         self.path: str | None = None
 
     # ---- json
@@ -383,7 +384,8 @@ class ScanDatabase:
                 "use_location": self.use_location,
                 "location": list(self.location) if self.location else None,
                 "imports": self.imports,
-                "control_channels": self.control_channels, "cc_lock": self.cc_lock}
+                "control_channels": self.control_channels, "cc_lock": self.cc_lock,
+                "ready_lists": self.ready_lists}
 
     @classmethod
     def from_dict(cls, d: dict) -> "ScanDatabase":
@@ -406,6 +408,7 @@ class ScanDatabase:
                     "snr_db": float(c["snr_db"]) if _num(c.get("snr_db")) else None})
         lock = d.get("cc_lock")
         db.cc_lock = float(lock) if _num(lock) and float(lock) > 0 else None
+        db.ready_lists = int(d["ready_lists"]) if _num(d.get("ready_lists")) else 0
         return db
 
     def save(self, path: str | None = None) -> str:

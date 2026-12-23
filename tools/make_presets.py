@@ -365,6 +365,23 @@ cat("Public safety interop", [
     [852.0125, "NFM", "8TAC92", ""],
     [852.5125, "NFM", "8TAC93", ""],
     [853.0125, "NFM", "8TAC94", ""],
+    # the rest of the nationwide channels in CISA's National Interoperability Field Operations Guide 2.01
+    [39.46, "NFM", "LLAW1 (law enforcement, VHF low)", ""],
+    [39.48, "NFM", "LFIRE2 (fire, VHF low)", ""],
+    [45.86, "NFM", "LLAW3 (law enforcement, VHF low)", ""],
+    [45.88, "NFM", "LFIRE4 (fire, VHF low)", ""],
+    [161.85, "NFM", "VTAC17", "Inland counties only; a marine channel near water"],
+    *[[f, "NFM", f"{n} (700 MHz, {use})", "", {"ext": "SDRTrunk, DSD+"}] for n, f, use in (
+        ("7TAC55", 769.74375, "digital"), ("7TAC56", 770.24375, "digital"), ("7GTAC57", 770.99375, "other public safety"),
+        ("7MOB59", 770.89375, "mobile repeater"), ("7LAW61", 770.39375, "law"), ("7LAW62", 770.49375, "law"),
+        ("7FIRE63", 769.89375, "fire"), ("7FIRE64", 769.99375, "fire"), ("7MED65", 769.39375, "EMS"),
+        ("7MED66", 769.49375, "EMS"), ("7DATA69", 770.74375, "data"), ("7CALL70", 773.25625, "calling"),
+        ("7TAC71", 773.10625, "digital"), ("7TAC72", 773.60625, "digital"), ("7TAC73", 774.10625, "digital"),
+        ("7TAC74", 774.60625, "digital"), ("7TAC75", 773.75625, "digital"), ("7TAC76", 774.25625, "digital"),
+        ("7GTAC77", 774.85625, "other public safety"), ("7MOB79", 774.50625, "mobile repeater"),
+        ("7LAW81", 774.00625, "law"), ("7LAW82", 774.35625, "law"), ("7FIRE83", 773.50625, "fire"),
+        ("7FIRE84", 773.85625, "fire"), ("7MED86", 773.00625, "EMS"), ("7MED87", 773.35625, "EMS"),
+        ("7DATA89", 774.75625, "data"))],
     rng(150.8, 162.0, 7.5, "NFM", "VHF-high scan (150.8-162 MHz)", "Business, fire, EMS, utilities"),
 ], "Nationwide interoperability channels. Most agencies now use digital trunked radio (P25), which needs SDRTrunk or DSD+.")
 

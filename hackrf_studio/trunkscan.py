@@ -1620,7 +1620,9 @@ class ControlChannelFinder:
     def __init__(self, bands=BANDS, fs: float = 20e6, retune=None, center_getter=None, threaded: bool = True,
                  psd_s: float = 1.0, detect_s: float = 1.0, min_snr_db: float = 10.0,
                  max_width_hz: float = 30e3, occupancy: float = 0.9, max_per_step: int = 12,
-                 settle_blocks: int = 3):
+                 settle_blocks: int = 3, only=None):
+        """only: frequencies in Hz; carriers anywhere else are ignored."""
+        self.only = None if only is None else sorted(float(f) for f in only)
         self.fs = float(fs)
         self.steps = finder_steps(bands, self.fs)
         if not self.steps:
@@ -1696,6 +1698,8 @@ class ControlChannelFinder:
                     _ctr, lo, hi, label = self.steps[self.si]
                     cands = find_carriers(np.array(self._frames), self.fs, self.center, self.min_snr_db,
                                           self.max_width_hz, self.occupancy, lo=lo, hi=hi)
+                    if self.only is not None:
+                        cands = [c for c in cands if any(abs(c["freq"] - f) < 4e3 for f in self.only)]
                     cands = cands[:self.max_per_step]
                     for c in cands:
                         c.update(band=label, protocol="", score=None, state="checking")

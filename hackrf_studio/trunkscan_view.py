@@ -12,6 +12,7 @@ The app owns the radio.  Wiring (see trunkscan.py for the engine):
 * stopRequested()   -> app stops engine.extra, then view.set_running(None).
 * findRequested()   -> app: f = view.build_finder(fs, retune, center_getter); tune to f.first_center;
                        engine.extra = f; view.set_finder(f).   findStopRequested() -> stop it, set_finder(None).
+* tuneRequested(Hz, mode, name) -> app leaves the scanner and listens to that frequency.
 * alertRaised(dict) -> app's alert pop-up / sound.
 * view.audio_sink   =  callable(np.ndarray 48 kHz float32), e.g. AudioOutput.write.
 * view.location_provider = callable() -> (lat, lon) | None (the app's GPS fix or Map-tab home).
@@ -29,6 +30,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import scanlib as L
 from . import sentinel_import as SI
 from . import trunkscan as T
+from . import usdata as U
+from .usdata_view import UsListView
 
 INTRO = ("<b>Trunk scanner</b>: listens to your favorites the way a digital scanner does: trunked "
          "systems (P25, SmartNet, EDACS, LTR, MPT 1327, DMR, NXDN...) and conventional channels. It "
@@ -343,6 +346,7 @@ class TrunkScannerView(QtWidgets.QWidget):
     findStopRequested = QtCore.Signal()
     alertRaised = QtCore.Signal(dict)
     dbChanged = QtCore.Signal()
+    tuneRequested = QtCore.Signal(float, str, str)      # Hz, mode, name
 
     def __init__(self, settings: QtCore.QSettings, db: L.ScanDatabase | None = None, db_path: str | None = None,
                  parent=None):
@@ -355,6 +359,7 @@ class TrunkScannerView(QtWidgets.QWidget):
         self.location_provider = None
         self._log_version = -1
         self._finder_bands: list = []
+        self._finder_station: U.Station | None = None       # the next finder looks only for this one's
         self._log_dir: str | None = None
         self._find_dlg: FinderDialog | None = None
         self._finder_version = -1
@@ -394,6 +399,11 @@ class TrunkScannerView(QtWidgets.QWidget):
         self.tabs.addTab(self._build_db(), "Systems && channels")
         self.cc_tab = self._build_cc()
         self.tabs.addTab(self.cc_tab, "Control channels")
+        self.us_list = UsListView(settings, self._any_location)
+        self.us_list.findRequested.connect(self.find_station)
+        self.us_list.addRequested.connect(self.add_stations)
+        self.us_list.tuneRequested.connect(self.tuneRequested)
+        self.tabs.addTab(self.us_list, "US list")
         split.addWidget(self.tabs)
         split.setStretchFactor(1, 3)
         v.addWidget(split, 1)
@@ -716,7 +726,10 @@ class TrunkScannerView(QtWidgets.QWidget):
         self._finder_version = finder.version
         found = [d for d in finder.results() if d.get("protocol")]
         for d in found:
-            self.db.remember_control_channel(T.snap_channel(float(d["freq"])), d["protocol"], d.get("snr_db"))
+            c = self.db.remember_control_channel(T.snap_channel(float(d["freq"])), d["protocol"], d.get("snr_db"))
+            st = getattr(finder, "station", None)
+            if st is not None and not c["name"]:
+                c["name"] = f"{st.name}, {st.place}".strip(", ")
         if found:
             self.save_db()
             self._fill_cc()
@@ -739,7 +752,8 @@ class TrunkScannerView(QtWidgets.QWidget):
             it.setCheckState(QtCore.Qt.Checked if fl.enabled else QtCore.Qt.Unchecked)
             it.setData(ID_ROLE, fl.id)
             n = len(fl.systems)
-            it.setToolTip(f"{n} system{'s' if n != 1 else ''}" + (f"\nfrom {fl.source}" if fl.source else ""))
+            it.setToolTip(f"{n} system{'s' if n != 1 else ''}" + (f"\nfrom {fl.source}" if fl.source and ":" in fl.source and
+                                                                       not fl.source.startswith("ready:") else ""))
             self.fav_list.addItem(it)
         self.fav_list.blockSignals(False)
         expanded = self._expanded_ids()
@@ -835,6 +849,10 @@ class TrunkScannerView(QtWidgets.QWidget):
             self.reload()
             self._note_restart()
 
+    def _own_list(self) -> L.FavoritesList | None:
+        """Where new systems go when no list is selected: not one of the ready-made ones."""
+        return next((f for f in self.db.favorites if not f.source.startswith("ready:")), None)
+
     def _note_restart(self):
         if self.engine is not None:
             self.status_label.setText("Changes apply when you start scanning again.")
@@ -884,7 +902,7 @@ class TrunkScannerView(QtWidgets.QWidget):
             parent_sys = None
         elif kind in ("trunk", "conv"):
             if fl is None:
-                fl = self.db.favorites[0] if self.db.favorites else None
+                fl = self._own_list()
             if fl is None:
                 fl = L.FavoritesList(name="My favorites")
                 self.db.favorites.append(fl)
@@ -1036,6 +1054,12 @@ class TrunkScannerView(QtWidgets.QWidget):
                 return None
         return None
 
+    def _any_location(self):
+        """Like location(), but also when location control is off (the US list searches near you)."""
+        if self.loc_off.isChecked() and self.location_provider is not None:
+            return self.location_provider()
+        return self.location()
+
     def _loc_changed(self, *_):
         mode = "off" if self.loc_off.isChecked() else ("typed" if self.loc_typed.isChecked() else "app")
         self.settings.setValue("tscan_loc_mode", mode)
@@ -1183,7 +1207,10 @@ class TrunkScannerView(QtWidgets.QWidget):
             st = f.stats()
             self._find_dlg.show_results(f.results(), st)
             if st["done"]:
+                station = getattr(f, "station", None)
                 self.findStopRequested.emit()
+                if station is not None:
+                    self._station_checked(station, f.results())
 
     def show_now_playing(self, d: dict | None) -> None:
         if not d:
@@ -1329,12 +1356,66 @@ class TrunkScannerView(QtWidgets.QWidget):
         self._find_dlg.raise_()
 
     def _finder_start(self, bands: list):
-        self._finder_bands = bands
+        self._finder_bands, self._finder_station = bands, None
         self.findRequested.emit()
 
+    # ---- the US list ---------------------------------------------------------------------------------
+    def find_station(self, st: U.Station) -> None:
+        """Look for one licensed system's control channel among its own frequencies."""
+        self.open_finder()
+        self._finder_station = st
+        self.status_label.setText(f"Looking for {st.name}'s control channel among its {len(st.freqs)} frequencies…")
+        self.findRequested.emit()
+
+    def _station_checked(self, st: U.Station, results: list[dict]) -> None:
+        found = [d for d in results if d.get("protocol")]
+        if found:
+            self._find_dlg.hide()
+            self.tabs.setCurrentWidget(self.cc_tab)
+            self._lock_found(found[0])                  # the best match
+            return
+        self._find_dlg.progress.setText(
+            f"No control channel heard on {st.name}'s {len(st.freqs)} frequencies. It may be out of range, off the air "
+            "or not a trunked system any more. Try another site, a better antenna or more gain.")
+        self.status_label.setText(f"No control channel heard for {st.name}.")
+
+    def add_stations(self, stations: list) -> None:
+        fl = next((f for f in self.db.favorites if f.source == "uslist"), None)
+        if fl is None:
+            fl = L.FavoritesList(name="From the US list", source="uslist")
+            self.db.favorites.append(fl)
+        def key(s):
+            return (s.name, [(x.name, x.control_channels) for x in s.sites],
+                    [(d.name, [c.freq for c in d.channels]) for d in s.departments])
+        have = [key(s) for s in fl.systems]
+        new = [s for s in map(U.to_system, stations) if key(s) not in have]
+        if not new:
+            self.status_label.setText(f"Already in “{fl.name}”.")
+            return
+        fl.systems += new
+        self.save_db()
+        self.reload()
+        self._note_restart()
+        self.status_label.setText(f"Added {', '.join(s.name for s in new[:3])}{'…' if len(new) > 3 else ''} to "
+                                  f"“{fl.name}”.")
+
+    def preload_lists(self) -> int:
+        """The nationwide lists (weather, marine, railroad...), added once and switched off."""
+        n = U.preload(self.db)
+        if n:
+            self.save_db()
+            self.reload()
+        return n
+
     def build_finder(self, fs: float, retune=None, center_getter=None, threaded: bool = True):
-        bands = self._finder_bands or [b for b in T.BANDS]
-        return T.ControlChannelFinder(bands, fs, retune=retune, center_getter=center_getter, threaded=threaded)
+        only, bands = None, self._finder_bands or [b for b in T.BANDS]
+        station, self._finder_station = self._finder_station, None
+        if station is not None:
+            only = [f * 1e6 for f in station.freqs]
+            bands = U.control_bands(only, fs, station.name)
+        f = T.ControlChannelFinder(bands, fs, retune=retune, center_getter=center_getter, threaded=threaded, only=only)
+        f.station = station                              # finds are saved under its name
+        return f
 
     def set_finder(self, finder) -> None:
         finder = finder or None
@@ -1355,7 +1436,7 @@ class TrunkScannerView(QtWidgets.QWidget):
     def add_found_named(self, found: list, name: str):
         sysobj = T.system_from_finds(found, name)
         fl, _s, _d = self._context()
-        fl = fl or (self.db.favorites[0] if self.db.favorites else None)
+        fl = fl or self._own_list()
         if fl is None:
             fl = L.FavoritesList(name="My favorites")
             self.db.favorites.append(fl)
