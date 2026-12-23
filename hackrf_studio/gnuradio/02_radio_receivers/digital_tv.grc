@@ -274,10 +274,14 @@ blocks:
   id: snippet
   parameters:
     alias: ''
-    code: tv.keep_locked(self)
+    code: 'tv.keep_locked(self)
+
+      tv.report(self)'
     comment: 'Locks on again after
 
-      a channel change'
+      a channel change,
+
+      reports the signal'
     priority: '0'
     section: main_after_start
   states:
@@ -545,10 +549,26 @@ blocks:
       \ - quiet_since > 2:\n                with busy:\n                    if not\
       \ ended.is_set():\n                        swap()\n                seen, quiet_since\
       \ = 0, time.time()\n\n    tb.stop = stop\n    threading.Thread(target=watch,\
-      \ daemon=True).start()\n\n\ndef quality_label(tb):\n    \"\"\"A line of text\
-      \ that shows how many TV packets arrive undamaged.\"\"\"\n    from PyQt5 import\
-      \ QtCore, QtWidgets\n    label = QtWidgets.QLabel(\"Looking for a TV signal...\"\
-      )\n    last = [0, 0]\n\n    def refresh():\n        total, bad = tb.reed_solomon.num_packets(),\
+      \ daemon=True).start()\n\n\ndef report(tb, every=1.0):\n    \"\"\"Print one\
+      \ status line a second for HackRF Studio's Digital TV tab:\n    TVSTATUS t=<s>\
+      \ samples=<n> agc=<gain> packets=<n> bad=<n>  (counts are running totals;\n\
+      \    packets restart from 0 when keep_locked() swaps the decoder).\"\"\"\n \
+      \   import sys\n    t0 = time.time()\n\n    def count(name, fn):\n        try:\n\
+      \            return fn(getattr(tb, name))\n        except Exception:  # noqa:\
+      \ BLE001 - block missing or swapped mid-read\n            return -1\n\n    def\
+      \ loop():\n        while True:\n            time.sleep(every)\n            line\
+      \ = \"TVSTATUS t=%.1f samples=%d agc=%.4g packets=%d bad=%d\" % (\n        \
+      \        time.time() - t0, count(\"remove_spike\", lambda b: b.nitems_written(0)),\n\
+      \                count(\"auto_level\", lambda b: b.gain()),\n              \
+      \  count(\"reed_solomon\", lambda b: b.num_packets()),\n                count(\"\
+      reed_solomon\", lambda b: b.num_bad_packets()))\n            try:\n        \
+      \        sys.stdout.write(line + \"\\n\")\n                sys.stdout.flush()\n\
+      \            except Exception:  # noqa: BLE001 - nobody reading any more\n \
+      \               return\n\n    threading.Thread(target=loop, daemon=True).start()\n\
+      \n\ndef quality_label(tb):\n    \"\"\"A line of text that shows how many TV\
+      \ packets arrive undamaged.\"\"\"\n    from PyQt5 import QtCore, QtWidgets\n\
+      \    label = QtWidgets.QLabel(\"Looking for a TV signal...\")\n    last = [0,\
+      \ 0]\n\n    def refresh():\n        total, bad = tb.reed_solomon.num_packets(),\
       \ tb.reed_solomon.num_bad_packets()\n        if total < last[0]:         # the\
       \ decoder was started afresh\n            last[:] = [0, 0]\n        new, new_bad\
       \ = total - last[0], bad - last[1]\n        last[:] = [total, bad]\n       \

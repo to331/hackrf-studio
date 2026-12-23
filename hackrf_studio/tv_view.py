@@ -107,6 +107,35 @@ class TvView(QtWidgets.QWidget):
         bar.addWidget(self.btn_file)
         bar.addWidget(self.btn_url)
         lay.addLayout(bar)
+        gbar = QtWidgets.QHBoxLayout()
+
+        def _num(key, default, lo, hi, step, tip):
+            b = QtWidgets.QSpinBox()
+            b.setRange(lo, hi)
+            b.setSingleStep(step)
+            b.setSuffix(" dB")
+            try:
+                v = int(settings.value(key, default)) if settings is not None else default
+            except (TypeError, ValueError):
+                v = default
+            b.setValue(max(lo, min(hi, v)))
+            b.setToolTip(tip)
+            return b
+        self.amp = QtWidgets.QCheckBox("Amp (+14 dB)")
+        self.amp.setChecked(bool(settings is not None and str(settings.value("tv_amp", "false")).lower() == "true"))
+        self.amp.setToolTip("The HackRF's front-end amplifier. Turn it on only for weak, far-away stations; "
+                            "near a transmitter it overloads and the decoder can't lock.")
+        self.if_gain = _num("tv_if_gain", 32, 0, 40, 8, "LNA (IF) gain, 0-40 dB in 8 dB steps")
+        self.bb_gain = _num("tv_bb_gain", 24, 0, 62, 2, "VGA (baseband) gain, 0-62 dB in 2 dB steps")
+        gbar.addWidget(QtWidgets.QLabel("Gain:"))
+        gbar.addWidget(self.amp)
+        gbar.addWidget(QtWidgets.QLabel("LNA"))
+        gbar.addWidget(self.if_gain)
+        gbar.addWidget(QtWidgets.QLabel("VGA"))
+        gbar.addWidget(self.bb_gain)
+        gbar.addWidget(QtWidgets.QLabel("(changes apply when you press Watch)"))
+        gbar.addStretch(1)
+        lay.addLayout(gbar)
         self.status = QtWidgets.QLabel("Not playing.")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -204,13 +233,20 @@ class TvView(QtWidgets.QWidget):
             self.status.setText("Digital TV needs GNU Radio (radioconda): see the GNU Radio menu.")
             return
         try:
-            cmds, work = tv.receiver_command(comp, tv.channel_center(rf))
+            gains = (14 if self.amp.isChecked() else 0, self.if_gain.value(), self.bb_gain.value())
+            if self.settings is not None:
+                self.settings.setValue("tv_amp", self.amp.isChecked())
+                self.settings.setValue("tv_if_gain", self.if_gain.value())
+                self.settings.setValue("tv_bb_gain", self.bb_gain.value())
+            cmds, work = tv.receiver_command(comp, tv.channel_center(rf), gains)
         except FileNotFoundError as e:
             self.status.setText(str(e))
             return
         self.stop()
         self.releaseRadio.emit()
         self.log.clear()
+        self.lock = tv.LockMonitor(rf)
+        self._partial = ""
         self._run_chain(cmds, work, comp)
         self.btn_watch.setEnabled(False)
         self.btn_stop.setEnabled(True)
@@ -232,7 +268,7 @@ class TvView(QtWidgets.QWidget):
         p.setProcessEnvironment(env)
         p.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         p.readyReadStandardOutput.connect(
-            lambda p=p: self.log.appendPlainText(bytes(p.readAllStandardOutput()).decode("utf-8", "replace").rstrip()))
+            lambda p=p: self._receiver_output(bytes(p.readAllStandardOutput()).decode("utf-8", "replace")))
         rest = cmds[1:]
 
         def done(code, _st, p=p):
@@ -263,6 +299,30 @@ class TvView(QtWidgets.QWidget):
         p.errorOccurred.connect(failed)
         self.procs.append(p)
         p.start(cmds[0][0], cmds[0][1:])
+
+    def _receiver_output(self, text: str) -> None:
+        """Receiver messages: status lines drive the status, start-up noise is dropped, the rest is logged."""
+        text = getattr(self, "_partial", "") + text.replace("\r\n", "\n")
+        lines = text.split("\n")
+        self._partial = lines.pop()               # an unfinished line waits for the rest
+        keep = []
+        for ln in lines:
+            st = tv.parse_status(ln)
+            if st is not None:
+                if getattr(self, "lock", None) is not None and self.procs:
+                    msg = self.lock.feed(st)
+                    QtMultimedia, _ = _player_classes()
+                    playing = self.player.mediaStatus() in (QtMultimedia.QMediaPlayer.MediaStatus.BufferedMedia,
+                                                            QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia)
+                    if playing and self.lock.state in ("locked", "weak"):
+                        msg = f"Watching RF channel {self.chan.currentData()}: " \
+                              f"{self.lock.good_pct:.0f}% good packets."
+                    self.status.setText(msg)
+                continue
+            if not tv.is_noise(ln):
+                keep.append(ln.rstrip())
+        if keep:
+            self.log.appendPlainText("\n".join(keep))
 
     def stop(self):
         self.retry.stop()
