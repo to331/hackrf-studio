@@ -71,6 +71,7 @@ jobs:
           python tests/test_explain.py
           python tests/test_flipper.py
           python tests/test_hamdecoders.py
+          python tests/test_transmit.py
           python tests/test_gpu.py
           python tests/test_gpu_controls.py
 

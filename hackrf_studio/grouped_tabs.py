@@ -14,6 +14,7 @@ GROUPS: list[tuple[str, tuple[str, ...]]] = [
     ("📟 Decoders", ("decoders", "satellites", "lora", "sensors", "meters", "railroad", "hotspots")),
     ("📻 Trunking", ("trunk",)),
     ("🔧 Tools", ("alerts", "phone remote", "firmware")),
+    ("📤 Transmit", ("transmit",)),
 ]
 OTHER = "🔧 Tools"
 

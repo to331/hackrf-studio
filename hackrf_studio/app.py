@@ -85,7 +85,7 @@ def _app_data_dir() -> str:
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{edition.APP_NAME} {__version__}  (receive only)")
+        self.setWindowTitle(f"{edition.APP_NAME} {__version__}")
         self.resize(1400, 860)
         self.settings = edition.settings()
         # Tony: always start in the Professional style (the Style menu still switches while running)
@@ -873,6 +873,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.status("Original flowgraph put back.", 6000)
 
     def _release_for_gnuradio(self):
+        self._stop_transmit()
         if self.start_btn.isChecked():
             self.start_btn.setChecked(False)          # let go of the HackRF so GNU Radio can open it
             self.status("Stopped the radio so GNU Radio can use the HackRF. Press Start here when you're done.", 10000)
@@ -1651,11 +1652,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._updating = on
         if on and self.start_btn.isChecked():
             self.start_btn.setChecked(False)
+        if on:
+            self._stop_transmit()
+            self.transmit.arm_chk.setChecked(False)
+        self.transmit.arm_chk.setEnabled(not on)
         self.start_btn.setEnabled(not on)
         self.start_btn.setToolTip(f"The radio stays off {why}." if on else "")
         self.status(f"Radio stopped {why}." if on else "Ready.", 0 if on else 4000)
 
     def _release_for_firmware(self):
+        self._stop_transmit()
         if self.start_btn.isChecked():
             self.start_btn.setChecked(False)
             self.status("Stopped the radio so its firmware can be read or updated.", 8000)
@@ -2231,6 +2237,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.firmware.busyChanged.connect(lambda on: self._set_updating(on, "while the radio's firmware is read "
                                                                             "or written"))
         self.tabs.addTab(self.firmware, "🔧 Firmware")
+        from .transmit_view import TransmitView
+        self.transmit = TransmitView(self.settings)
+        self.transmit.deviceNeeded.connect(self.on_transmit_needs_device)
+        self.transmit.stateChanged.connect(self._on_transmit_state)
+        self.tabs.addTab(self.transmit, "📤 Transmit")
+        self.tx_sign = QtWidgets.QPushButton()
+        self.tx_sign.setToolTip("Press to stop sending")
+        self.tx_sign.setStyleSheet("background:#c62828; color:white; font-weight:bold")
+        self.tx_sign.clicked.connect(self.transmit.stop)
+        self.tx_sign.hide()
+        self.statusBar().addPermanentWidget(self.tx_sign)
+        self.transmit.timer.timeout.connect(lambda: self.tx_sign.setText(self.transmit.on_air_text()))
+        self.src_combo.currentIndexChanged.connect(self._set_transmit_practice)
+        self._set_transmit_practice()
         self._replay_dialogs = []
 
     def _host(self, label: str, pages) -> QtWidgets.QTabWidget:
@@ -3508,8 +3528,39 @@ class MainWindow(QtWidgets.QMainWindow):
             self.decoders.picture.open_btn.setEnabled(True)
         self.status(f"Picture saved: {path}" if ok else f"Couldn't save the picture to {path}", 10000)
 
+    def _set_transmit_practice(self):
+        """Only a HackRF One sends; with any other source the Transmit tab just practices."""
+        self.transmit.stop()
+        self.transmit.practice = self.src_combo.currentData() != "hackrf"
+
+    def on_transmit_needs_device(self):
+        if self.transmit.practice:
+            return
+        self._stop_sweeps(keep=self.transmit)
+        self.stop_flowgraph()
+        if getattr(self, "tv", None) is not None:
+            self.tv.stop()
+        self._receive_after_tx = self.start_btn.isChecked()
+        self.start_btn.setChecked(False)
+
+    def _on_transmit_state(self, sending: bool):
+        self.tx_sign.setText(self.transmit.on_air_text())
+        self.tx_sign.setVisible(sending)
+        if not sending and getattr(self, "_receive_after_tx", False):
+            self._receive_after_tx = False
+            if not self._updating:
+                QtCore.QTimer.singleShot(300, lambda: self.start_btn.setChecked(True))
+
+    def _stop_transmit(self):
+        """Something else needs the HackRF, or the app is closing."""
+        self._receive_after_tx = False
+        if getattr(self, "transmit", None) is not None:
+            self.transmit.stop()
+
     def _stop_sweeps(self, keep=None):
-        """Stop every hackrf_sweep page but `keep`: only one program can use the HackRF."""
+        """Free the HackRF for `keep`: only one program can use it, so sweeps and sending stop."""
+        if keep is None or keep is not getattr(self, "transmit", None):
+            self._stop_transmit()
         for page in (self.survey, self.finder, getattr(self, "remote_finder", None)):
             if page is not None and page is not keep and page.is_running():
                 page.stop()
@@ -4116,6 +4167,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                           "then close the app.")
             ev.ignore()
             return
+        self._stop_transmit()
         self.stop_flowgraph()
         if getattr(self, "tv", None) is not None:
             self.tv.stop()

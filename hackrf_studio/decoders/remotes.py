@@ -97,9 +97,9 @@ def _runs(ok: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
 
 
-def _count(r: Remote, p: np.ndarray, g: np.ndarray) -> tuple[int, int]:
-    """(messages, pulses in them): stretches where every width fits the remote and that have the
-    length of one of its messages."""
+def _frames(r: Remote, p: np.ndarray, g: np.ndarray) -> list[tuple[int, int, bytes]]:
+    """(first pulse, pulses, bits) of each message: stretches where every width fits the remote and
+    that have the length of one of its messages.  The bits stay inside this file."""
     if r.enc == "gp":
         a, b = p[1:], g[:-1]                    # bit = gap, then the pulse after it
     else:
@@ -109,15 +109,15 @@ def _count(r: Remote, p: np.ndarray, g: np.ndarray) -> tuple[int, int]:
     if r.scale != (1.0, 1.0):
         inner = (a + b)[b < 4 * np.median(b)]
         if inner.size < MIN_FRAME:
-            return 0, 0
+            return []
         k = float(np.median(inner)) / float(sums.mean())
         if not r.scale[0] <= k <= r.scale[1]:
-            return 0, 0
+            return []
     pa = _fit(a, r.p, k, r.tol)
     ok = pa & _fit(b, r.g, k, r.tol + 0.06)
     if r.enc in ("pg", "gp"):
         ok &= _fit(a + b, sums, k, 0.17)
-    n = used = 0
+    out = []
     for i, j in _runs(ok):
         size = j - i
         if r.enc == "gp":
@@ -133,9 +133,41 @@ def _count(r: Remote, p: np.ndarray, g: np.ndarray) -> tuple[int, int]:
                 continue
         elif len(r.p) == 2 and len(r.g) == 2 and size > 12 and np.ptp(a[i:j]) < 0.3 * (max(r.p) - min(r.p)) * k:
             continue                            # all ones or all zeros: a plain square wave
-        n += 1
-        used += size
-    return n, used
+        # the short/long pattern is the code; a remote's shortest bit tells pulse from gap coding
+        out.append((i, size, ((a[i:j] > b[i:j]) | (a[i:j] > 1.5 * np.min(a[i:j]))).tobytes()))
+    return out
+
+
+def _count(r: Remote, p: np.ndarray, g: np.ndarray) -> tuple[int, int]:
+    """(messages, pulses in them)."""
+    f = _frames(r, p, g)
+    return len(f), sum(size for _, size, _ in f)
+
+
+def one_code_part(p, g, max_us: float = 1.5e6) -> tuple[int, int] | None:
+    """Which pulses (first, end) hold one press of one fixed-code remote.  None for rolling codes,
+    unknown signals, and files that hold more than one code (code-guessing files)."""
+    who = identify(p, g)
+    if who is None or who["code"] != FIXED:
+        return None
+    r = next(x for x in REMOTES if x.name == who["name"] and x.bits == who["bits"])
+    p, g = np.asarray(p, float), np.asarray(g, float)
+    frames = _frames(r, p, g)
+    codes = [bits for _, _, bits in frames]
+    if len(frames) < 2:
+        return None
+    usual = max(set(codes), key=codes.count)
+    # a noisy frame or a cut-off last bit is fine, a second code is not
+    if sum(len(c) == len(usual) and c != usual for c in codes) > 0.1 * len(codes):
+        return None
+    at = np.concatenate(([0.0], np.cumsum(p + g)))
+    first = frames[0][0]
+    end = first
+    for i, size, _ in frames:
+        if at[min(i + size, p.size)] - at[first] > max_us:
+            break
+        end = min(i + size, p.size)
+    return (first, end) if end > first else None
 
 
 def identify(p, g) -> dict | None:
