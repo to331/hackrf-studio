@@ -449,6 +449,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for cb in panel.findChildren(QtWidgets.QComboBox):   # long entries mustn't widen the panel
             cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(10)
+        from .explain import add_marks                   # ⓘ notes: what each control is for
+        add_marks(self, panel)
         panel.adjustSize()
         scroll.setMinimumWidth(max(340, panel.minimumSizeHint().width()
                                    + scroll.verticalScrollBar().sizeHint().width() + 4))
