@@ -30,6 +30,7 @@ hackrf_studio/
   avi.py            tiny Motion-JPEG .avi writer for video recordings
   scanner.py        scanner logic (runs on the radio thread); scanner_view.py is its tab
   survey.py         hackrf_sweep runner, sweep accumulator, peak finder; survey_view.py is its tab
+  bluebox_feed.py   hands Wi-Fi sightings and alerts to the Bluebox app through its inbox folder (no GUI code)
   autotune.py       Snap to signal / Jump to strongest (pure numpy, skips locked-out ranges)
   lockout.py        auto-tune lockout list (tagged, saved to lockouts.json); lockout_view.py is its dialog
   catalog.py        the frequency list without GUI code (used by the app, scanner and Excel builder)
