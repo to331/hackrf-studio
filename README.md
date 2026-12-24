@@ -2,7 +2,7 @@
 
 **A receive-only radio workbench for the HackRF One on Windows.** Watch the spectrum, listen, decode, map aircraft, ships and drones, scan trunked radio systems and much more, from one app, with no command line. It also runs on macOS and Linux from source.
 
-[**⬇ Download the latest release**](https://github.com/to331/hackrf-studio/releases/latest) · [User guide](docs/USER_GUIDE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Developing](docs/DEVELOPING.md)
+[**⬇ Download the latest release**](https://github.com/to331/hackrf-studio/releases/latest) · [Step-by-step booklet (PDF)](docs/guide/HackRF-Studio-Guide.pdf) · [User guide](docs/USER_GUIDE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Developing](docs/DEVELOPING.md)
 
 ![HackRF Studio: live spectrum and waterfall on the FM band](docs/images/hero_spectrum_waterfall.jpg)
 
@@ -140,6 +140,8 @@ In the US, listening is generally legal, but don't share or act on private conve
 ## Using it
 
 The **[user guide](docs/USER_GUIDE.md)** walks through every tab: FM radio, the aircraft/ship/drone map, decoders, scanner, band survey, Remote ID, FPV video, weather satellites, LoRa/Meshtastic, alerts, sensors, utility meters, weather balloons, ACARS, phone remote, trunk scanner, trunking, railroad, camera finder, history, auto-tune lockouts, other radios, recordings, location, heat map, the frequency list, the Tools menu and the keyboard shortcuts, followed by tips and limits.
+
+For numbered, step-by-step instructions with screenshots, there's a printable **[step-by-step booklet](docs/guide/HackRF-Studio-Guide.pdf)** (17 pages, letter size). Its text is also in [docs/guide/guide.md](docs/guide/guide.md).
 
 Quick start: extend the antenna (about 75 cm for FM), pick *HackRF One* and *10 Msps*, press **▶ Start** (or Space), open *Broadcast FM radio* in the Frequencies panel and double-click a station.
 
