@@ -187,6 +187,14 @@ def test_shortcut_scripts_on_windows():
         assert r.returncode == 0, edition._decode(r.stderr)
         assert any(os.path.samefile(s.target, exe) for s in edition.parse_shortcuts(edition._decode(r.stdout))
                    if os.path.exists(s.target))
+        # a path the shortcut can't hold: it keeps opening what it did before
+        r = edition._run_powershell(edition.repoint_script([lnk], os.path.join(p.tmp, "gone", edition.EXE_NAME)))
+        err = edition._decode(r.stderr)
+        assert r.returncode != 0 and "did not keep the new path" in err and "<Objs" not in err, err
+        r = edition._run_powershell(edition.find_shortcuts_script().replace(
+            "[Environment]::GetFolderPath('Desktop')", edition._ps(p.tmp)))
+        assert any(os.path.samefile(s.target, exe) for s in edition.parse_shortcuts(edition._decode(r.stdout))
+                   if os.path.exists(s.target))
 
 
 def test_app_reports_and_retries():

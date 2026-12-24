@@ -147,6 +147,7 @@ def _run_powershell(script: str, timeout: float = 30):
         raw = b"".join(min(ord(ch), 0xFFFD).to_bytes(2, "little") for ch in script)
     enc = base64.b64encode(raw).decode("ascii")
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                           "-OutputFormat", "Text",      # errors as plain text, not XML
                            "-EncodedCommand", enc], capture_output=True, timeout=timeout,
                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -241,10 +242,16 @@ def repoint_script(paths: list[str], exe: str | None = None) -> str:
         "$s=New-Object -ComObject WScript.Shell;"
         f"foreach($p in @({','.join(_ps(p) for p in paths)})){{"
         "$l=$s.CreateShortcut($p);"
+        "$was=@($l.TargetPath,$l.Arguments,$l.WorkingDirectory,$l.IconLocation);"
         f"$l.TargetPath={_ps(t['target'])};$l.Arguments={_ps(t['args'])};"
         f"$l.WorkingDirectory={_ps(t['workdir'])};$l.IconLocation={_ps(t['icon'])};$l.Save();"
-        # read it back: letters outside the PC's code page don't survive
-        f"if($s.CreateShortcut($p).TargetPath -ne {_ps(t['target'])}){{throw 'Windows did not keep the new path'}}}}"
+        # Letters outside the PC's code page don't survive, and the shortcut would open nothing:
+        # put it back as it was. (The path itself can differ: Windows spells out short names.)
+        "$now=$s.CreateShortcut($p).TargetPath;"
+        "if(-not $now -or -not (Test-Path -LiteralPath $now)){"
+        "if($was[0]){$l.TargetPath=$was[0];$l.Arguments=$was[1];$l.WorkingDirectory=$was[2];"
+        "$l.IconLocation=$was[3];$l.Save()};"
+        "throw 'Windows did not keep the new path'}}"
     )
 
 
