@@ -15,12 +15,17 @@ from dataclasses import dataclass, field
 from ..dsp import AUDIO_RATE, CW_PITCH
 from .ais import AisTracker
 from .aprs import SYMBOLS, AprsDecoder
+from .ft8 import Ft8Decoder
 from .morse import MorseDecoder
 from .rds import RdsDecoder
+from .rtty import RttyDecoder
 from .same import SameDecoder
+from .sstv import SstvDecoder
 from .tones import DtmfDecoder, ToneDecoder
+from .vor import NEED_HZ, VorDecoder
+from .wefax import WefaxDecoder
 
-ALL = ["RDS", "TONES", "DTMF", "APRS", "SAME", "CW"]
+ALL = ["RDS", "TONES", "DTMF", "APRS", "SAME", "CW", "FT8", "RTTY", "SSTV", "FAX", "VOR"]
 
 LABELS = {
     "RDS": "RDS (FM station name, song)",
@@ -29,6 +34,11 @@ LABELS = {
     "APRS": "APRS packets (to the map)",
     "SAME": "SAME weather alerts",
     "CW": "Morse code",
+    "FT8": "FT8 ham messages",
+    "RTTY": "Radioteletype (RTTY)",
+    "SSTV": "Slow-scan TV pictures",
+    "FAX": "Weather fax charts",
+    "VOR": "VOR beacon direction",
 }
 
 # listening modes each decoder works in
@@ -39,6 +49,11 @@ MODES_FOR = {
     "SAME": {"NFM"},
     "DTMF": {"NFM", "AM", "USB", "LSB"},
     "CW": {"CW", "AM", "USB", "LSB", "NFM"},
+    "FT8": {"USB"},
+    "RTTY": {"USB", "LSB"},
+    "SSTV": {"USB", "LSB", "NFM"},
+    "FAX": {"USB"},
+    "VOR": {"AM"},
 }
 
 # what is switched on when you pick a mode (a preset can add its own decoder)
@@ -165,8 +180,20 @@ class DecoderHub:
         self._built_for = None
         self.state.clear()
 
-    def _build(self, demod) -> None:
+    def start_fax(self) -> None:
+        """Draw a weather fax from here on, without waiting for the next start signal."""
+        dec = self.active.get("FAX")
+        if dec is not None:
+            dec.start_now = True
+
+    def _drop_all(self) -> None:
+        for dec in self.active.values():
+            if hasattr(dec, "finish"):          # hands over the text or picture it was working on
+                dec.finish()
         self.active = {}
+
+    def _build(self, demod) -> None:
+        self._drop_all()
         self.state.clear()
         mode, rate = demod.mode, demod.if_rate
         for name in self.enabled:
@@ -184,12 +211,20 @@ class DecoderHub:
                 self.active[name] = DtmfDecoder(AUDIO_RATE, self.emit)
             elif name == "CW":
                 self.active[name] = MorseDecoder(AUDIO_RATE, self.emit, tone=CW_PITCH if mode == "CW" else None)
+            elif name == "VOR":
+                if demod.bandwidth < NEED_HZ:
+                    self.emit("VOR", "Set the bandwidth to 25 kHz to read the direction from this beacon")
+                else:
+                    self.active[name] = VorDecoder(rate, AUDIO_RATE, self.emit)
+            else:
+                self.active[name] = {"FT8": Ft8Decoder, "RTTY": RttyDecoder, "SSTV": SstvDecoder,
+                                     "FAX": WefaxDecoder}[name](AUDIO_RATE, self.emit)
         self._built_for = (id(demod), mode, demod.bandwidth, self.enabled)
 
     def process(self, demod, audio) -> None:
         if not self.enabled:
             if self.active:
-                self.active = {}
+                self._drop_all()
                 self._built_for = None
             return
         key = (id(demod), demod.mode, demod.bandwidth, self.enabled)
@@ -201,7 +236,10 @@ class DecoderHub:
                 if name in ("RDS", "TONES", "APRS", "SAME"):
                     if mpx is not None:
                         dec.process(mpx)
-                elif name == "CW":
+                elif name == "VOR":
+                    dec.process(demod.envelope)
+                    dec.ident(audio, demod.audio_gain)
+                elif name in ("CW", "FT8"):
                     dec.process(audio, demod.audio_gain)
                 else:
                     dec.process(audio)

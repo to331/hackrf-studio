@@ -111,6 +111,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.aircraft.droneStopRequested.connect(self.stop_drones)
         self.decoders = DecodersView(self.settings)
         self.decoders.enabledChanged.connect(self.engine.decoders.set_enabled)
+        self.decoders.picture.faxNow.connect(self.engine.decoders.start_fax)
         self.fpv_view = FpvView(self.settings, lambda: self.dir_edit.text())
         self._fpv_auto = None          # fpvscan.FpvAutoScan while auto-scan runs
         self.fpv_view.watchRequested.connect(lambda hz: (self._fpv_auto_stop(), self.start_video(hz)))
@@ -521,6 +522,7 @@ class MainWindow(QtWidgets.QMainWindow):
         t.addSeparator()
         t.addAction("Decode a recording…", lambda: self.open_replay())
         t.addAction("Identify the signal I'm tuned to", self.identify_here)
+        t.addAction("Antenna length calculator…", self.on_antenna_calculator)
         t.addSeparator()
         t.addAction("Restore default settings…", self.on_restore_defaults)
         t.addSeparator()
@@ -1176,6 +1178,12 @@ class MainWindow(QtWidgets.QMainWindow):
         cb, self._shortcuts_cb = getattr(self, "_shortcuts_cb", None), None
         if cb is not None:
             cb(msg)
+
+    def on_antenna_calculator(self):
+        from .antenna import AntennaDialog
+        dlg = AntennaDialog(self.engine.listen_freq or 100e6, self)
+        dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dlg.show()
 
     def on_create_desktop_icon(self):
         if os.name != "nt":
@@ -3483,6 +3491,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setCurrentWidget(self.survey)
         self.status("Press ▶ Start survey to sweep this range (the radio view pauses while it runs).")
 
+    def _save_radio_picture(self, t: float, kind: str, kw: dict):
+        """Keep a finished slow-scan TV or weather fax picture in the recordings folder."""
+        from .decoders import sstv, wefax
+        name = wefax.file_name(t) if kind == "FAX" else sstv.file_name(kw["name"], t)
+        path = os.path.join(self.dir_edit.text(), name)
+        px = np.ascontiguousarray(kw["picture"])
+        fmt = QtGui.QImage.Format_Grayscale8 if px.ndim == 2 else QtGui.QImage.Format_RGB888
+        try:
+            os.makedirs(self.dir_edit.text(), exist_ok=True)
+            ok = QtGui.QImage(px.data, px.shape[1], px.shape[0], px.strides[0], fmt).save(path)
+        except OSError:
+            ok = False
+        if ok:
+            self.decoders.picture.saved = path
+            self.decoders.picture.open_btn.setEnabled(True)
+        self.status(f"Picture saved: {path}" if ok else f"Couldn't save the picture to {path}", 10000)
+
     def _stop_sweeps(self, keep=None):
         """Stop every hackrf_sweep page but `keep`: only one program can use the HackRF."""
         for page in (self.survey, self.finder, getattr(self, "remote_finder", None)):
@@ -4016,6 +4041,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.aircraft.refresh(stats)
         events = e.decoders.take_events()
         if events:
+            for t, kind, _text, kw in events:
+                if kw.get("picture") is not None and kw["done"]:
+                    self._save_radio_picture(t, kind, kw)
             if self.decoders.add_events(events):
                 self.status("Weather alert received: see the Decoders tab", 15000)
                 i = self.tabs.indexOf(self.decoders)

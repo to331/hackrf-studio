@@ -17,7 +17,8 @@ Item format: [MHz, mode, name, note, {options}]
            rate  sample rate to use, samples/s
            to    makes the entry a range: scan from MHz to `to` MHz ...
            step  ... in steps of `step` kHz (the Scanner tab runs it)
-           dec   extra decoder to switch on: APRS (AX.25 packets), CW (Morse), SAME (weather alerts)
+           dec   extra decoder to switch on: APRS (AX.25 packets), CW (Morse), SAME (weather alerts), FT8, RTTY,
+                 SSTV (slow-scan TV), FAX (weather fax), VOR (beacon direction)
            ext   other software that decodes it (shown in the Excel file)
 """
 import json
@@ -115,7 +116,7 @@ cat("Aircraft and aviation", [
     [136.775, "VIEW", "VDL Mode 2", "", {"rate": 2e6, "ext": "dumpvdl2"}],
     [136.825, "VIEW", "VDL Mode 2", "", {"rate": 2e6, "ext": "dumpvdl2"}],
     [136.875, "VIEW", "VDL Mode 2", "", {"rate": 2e6, "ext": "dumpvdl2"}],
-    rng(108.0, 117.95, 50, "AM", "VOR/ILS beacons (scan, Morse idents)", "Each beacon sends its 3-letter name in Morse", dec="CW"),
+    rng(108.0, 117.95, 50, "AM", "VOR beacons (scan, direction and name)", "The Decoders tab shows which side of the beacon you are on. Not for navigation", dec="VOR", bw=25000),
     [75.0, "AM", "Marker beacons (75 MHz)", "Tones as planes pass over"],
     rng(225.0, 399.975, 25, "AM", "Military airband scan (225-400 MHz)", ""),
     [282.8, "AM", "Military search and rescue", ""],
@@ -254,7 +255,7 @@ cat("Amateur radio: VHF/UHF", [
     rng(146.61, 147.39, 15, "NFM", "2 m repeaters, high (scan 146.61-147.39)", ""),
     [147.555, "NFM", "W1AW code practice (2 m)", "Morse practice from ARRL HQ, Connecticut area", {"dec": "CW"}],
     [144.2, "USB", "2 m SSB calling", ""],
-    [144.174, "USB", "2 m FT8", "Digital", {"ext": "WSJT-X"}],
+    [144.174, "USB", "2 m FT8", "Digital", {"dec": "FT8"}],
     [144.489, "USB", "2 m WSPR", "Digital beacons", {"ext": "WSJT-X"}],
     [223.5, "NFM", "1.25 m simplex calling", ""],
     rng(223.85, 224.98, 20, "NFM", "1.25 m repeaters (scan)", ""),
@@ -265,7 +266,7 @@ cat("Amateur radio: VHF/UHF", [
     rng(447.0, 450.0, 25, "NFM", "70 cm repeaters (scan 447-450)", ""),
     [52.525, "NFM", "6 m FM calling", ""],
     [50.125, "USB", "6 m SSB calling", ""],
-    [50.313, "USB", "6 m FT8", "Digital", {"ext": "WSJT-X"}],
+    [50.313, "USB", "6 m FT8", "Digital", {"dec": "FT8"}],
     [50.318, "USB", "6 m FT4", "Digital", {"ext": "WSJT-X"}],
     [50.293, "USB", "6 m WSPR", "", {"ext": "WSJT-X"}],
     [1294.5, "NFM", "23 cm FM calling", ""],
@@ -290,7 +291,7 @@ hf = [
       for f in (1.8025, 3.5815, 7.0475, 14.0475, 18.0975, 21.0675, 28.0675, 50.35)],
     *[[f, "CW", f"{b} CW (QRP calling {f * 1000:g})", "Morse", {"dec": "CW"}]
       for b, f in (("80 m", 3.56), ("40 m", 7.03), ("20 m", 14.06), ("15 m", 21.06), ("10 m", 28.06))],
-    *[[f, "USB", f"{b} FT8", "Digital", {"ext": "WSJT-X"}] for b, f in
+    *[[f, "USB", f"{b} FT8", "Digital", {"dec": "FT8"}] for b, f in
       (("160 m", 1.84), ("80 m", 3.573), ("60 m", 5.357), ("40 m", 7.074), ("30 m", 10.136), ("20 m", 14.074),
        ("17 m", 18.1), ("15 m", 21.074), ("12 m", 24.915), ("10 m", 28.074))],
     *[[f, "USB", f"{b} FT4", "Digital", {"ext": "WSJT-X"}] for b, f in
@@ -301,18 +302,35 @@ hf = [
        ("17 m", 18.1046), ("15 m", 21.0946), ("12 m", 24.9246), ("10 m", 28.1246))],
     *[[f, "USB", f"{b} PSK31", "Digital", {"ext": "fldigi"}] for b, f in
       (("80 m", 3.58), ("40 m", 7.07), ("20 m", 14.07), ("15 m", 21.07), ("10 m", 28.12))],
-    [14.23, "USB", "20 m SSTV", "Slow-scan TV pictures", {"ext": "MMSSTV, QSSTV"}],
-    [14.233, "USB", "20 m SSTV (alt)", "", {"ext": "MMSSTV, QSSTV"}],
-    [7.171, "LSB", "40 m SSTV", "", {"ext": "MMSSTV, QSSTV"}],
-    [21.34, "USB", "15 m SSTV", "", {"ext": "MMSSTV, QSSTV"}],
-    [28.68, "USB", "10 m SSTV", "", {"ext": "MMSSTV, QSSTV"}],
+    # the dial sits 1.5 kHz above the signal, so its tones land mid-channel
+    *[[round(f + 0.0015, 4), "LSB", f"W1AW digital bulletins {f * 1000:g} kHz",
+       "Radioteletype, on days that aren't PSK31 or MFSK16", {"dec": "RTTY"}]
+      for f in (3.5975, 7.095, 14.095, 18.1025, 21.095, 28.095)],
+    [14.085, "LSB", "20 m RTTY (contests)", "Radioteletype, around 14.080 to 14.100", {"dec": "RTTY"}],
+    [14.23, "USB", "20 m SSTV", "Slow-scan TV pictures", {"dec": "SSTV"}],
+    [14.233, "USB", "20 m SSTV (alt)", "", {"dec": "SSTV"}],
+    [7.171, "LSB", "40 m SSTV", "", {"dec": "SSTV"}],
+    [21.34, "USB", "15 m SSTV", "", {"dec": "SSTV"}],
+    [28.68, "USB", "10 m SSTV", "", {"dec": "SSTV"}],
 ]
 cat("Amateur radio: HF", sorted(hf, key=lambda x: x[0]),
     "HF needs a long-wire antenna; HackRF is weak below 10 MHz. FT8/FT4/WSPR/PSK frequencies are USB dial settings.")
 
 # ---------------------------------------------------------------------------
+# weather.gov/marine/uscg_broadcasts; in USB the dial sits 1.9 kHz below the published frequency
+fax = [("Boston, MA", (4.235, 6.3405, 9.11, 12.75)), ("New Orleans, LA", (4.3179, 8.5039, 12.7899, 17.1464)),
+       ("Point Reyes, CA", (4.346, 8.682, 12.786, 17.1512, 22.527)), ("Kodiak, AK", (2.054, 4.298, 8.459, 12.4125)),
+       ("Honolulu, HI", (9.9825, 11.09, 16.135))]
+cat("Weather fax (shortwave charts)", [
+    [round(f - 0.0019, 4), "USB", f"{place} weather fax {f * 1000:g} kHz", "Charts for ships; saved as pictures",
+     {"dec": "FAX"}] for place, fs in fax for f in fs],
+    "Needs a long-wire antenna. The Weather Service proposed ending these broadcasts near the end of 2026.")
+
+# ---------------------------------------------------------------------------
 cat("Satellites and space", [
     [145.8, "NFM", "ISS voice downlink", "During ISS passes"],
+    [145.8, "NFM", "ISS slow-scan TV pictures", "Only during announced events, a few times a year",
+     {"dec": "SSTV", "bw": 25000}],
     [145.825, "NFM", "ISS APRS digipeater", "Packets relayed by the space station", {"dec": "APRS"}],
     [437.8, "NFM", "ISS cross-band repeater downlink", "Not always on"],
     [436.795, "NFM", "SO-50 FM satellite downlink", "Ham satellite; Doppler shifts it +-10 kHz"],

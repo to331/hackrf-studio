@@ -4,15 +4,67 @@ from __future__ import annotations
 import datetime as _dt
 import html
 
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .decoders.hub import ALL, LABELS, MODES_FOR
 
 KIND_COLORS = {
     "RDS": "#81d4fa", "Tones": "#ce93d8", "DTMF": "#ce93d8", "APRS": "#a5d6a7", "SAME": "#ff8a80",
-    "CW": "#fff59d", "AIS": "#80cbc4", "Error": "#ff5252",
+    "CW": "#fff59d", "FT8": "#ffcc80", "RTTY": "#fff59d", "SSTV": "#f48fb1", "FAX": "#90caf9", "VOR": "#c5e1a5",
+    "AIS": "#80cbc4", "Error": "#ff5252",
 }
-FILTERS = ["All", "RDS", "Tones", "DTMF", "APRS", "SAME", "CW", "AIS"]
+FILTERS = ["All", "RDS", "Tones", "DTMF", "APRS", "SAME", "CW", "FT8", "RTTY", "SSTV", "FAX", "VOR", "AIS"]
+
+
+class PictureBox(QtWidgets.QGroupBox):
+    """The slow-scan TV or weather fax picture that is coming in, or the last one."""
+
+    faxNow = QtCore.Signal()
+
+    def __init__(self, parent=None):
+        super().__init__("Picture", parent)
+        self.pixmap = QtGui.QPixmap()
+        self.saved = ""
+        h = QtWidgets.QHBoxLayout(self)
+        self.image = QtWidgets.QLabel("Pictures from slow-scan TV and weather fax show up here.")
+        self.image.setAlignment(QtCore.Qt.AlignCenter)
+        self.image.setMinimumSize(320, 220)
+        self.image.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
+        h.addWidget(self.image, 1)
+        side = QtWidgets.QVBoxLayout()
+        self.info = QtWidgets.QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setMaximumWidth(220)
+        self.open_btn = QtWidgets.QPushButton("Open full size")
+        self.open_btn.setEnabled(False)
+        self.open_btn.clicked.connect(
+            lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(self.saved)))
+        self.fax_btn = QtWidgets.QPushButton("Start weather fax now")
+        self.fax_btn.setToolTip("A chart takes about 10 minutes and starts with a signal the app waits for.\n"
+                                "Press this to draw one that is already on the air; its edges may be shifted.")
+        self.fax_btn.clicked.connect(self.faxNow)
+        for w in (self.info, self.open_btn, self.fax_btn):
+            side.addWidget(w)
+        side.addStretch(1)
+        h.addLayout(side)
+
+    def show_picture(self, px, text: str) -> None:
+        px = np.ascontiguousarray(px)
+        h, w = px.shape[:2]
+        fmt = QtGui.QImage.Format_Grayscale8 if px.ndim == 2 else QtGui.QImage.Format_RGB888
+        self.pixmap = QtGui.QPixmap.fromImage(QtGui.QImage(px.data, w, h, px.strides[0], fmt))
+        self.info.setText(text)
+        self._fit()
+
+    def _fit(self) -> None:
+        if not self.pixmap.isNull():
+            self.image.setPixmap(self.pixmap.scaled(self.image.size(), QtCore.Qt.KeepAspectRatio,
+                                                    QtCore.Qt.SmoothTransformation))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
 
 
 class DecodersView(QtWidgets.QWidget):
@@ -62,6 +114,9 @@ class DecodersView(QtWidgets.QWidget):
         f.addRow("Tone code:", self.tone)
         f.addRow("Weather alert:", self.alert)
         v.addWidget(st)
+        self.picture = PictureBox()
+        self.picture.hide()
+        v.addWidget(self.picture, 2)
 
         # ---- log -------------------------------------------------------------
         bar = QtWidgets.QHBoxLayout()
@@ -91,6 +146,7 @@ class DecodersView(QtWidgets.QWidget):
         return {n for n, cb in self.checks.items() if cb.isChecked()}
 
     def _changed(self, _on=None):
+        self._show_picture_box()
         self.enabledChanged.emit(self.enabled())
 
     def set_mode(self, mode: str):
@@ -99,6 +155,11 @@ class DecodersView(QtWidgets.QWidget):
             ok = mode in MODES_FOR[n]
             cb.setEnabled(ok)
             cb.setToolTip("" if ok else f"Works when listening in {', '.join(sorted(MODES_FOR[n]))}")
+
+    def _show_picture_box(self):
+        on = self.enabled()
+        self.picture.setVisible(bool(on & {"SSTV", "FAX"}) or not self.picture.pixmap.isNull())
+        self.picture.fax_btn.setVisible("FAX" in on)
 
     def set_selection(self, names: set[str], force: bool = False):
         """Tick these decoders (when 'automatic' is on, or `force`)."""
@@ -124,6 +185,13 @@ class DecodersView(QtWidgets.QWidget):
         alert = False
         want = self.filter.currentText()
         for t, kind, text, kw in events:
+            if kw.get("picture") is not None:
+                note = "" if kw["done"] else (f"Receiving… {kw['percent']} %" if "percent" in kw else
+                                              f"Receiving… {len(kw['picture'])} lines")
+                self.picture.show_picture(kw["picture"], f"{kw['name']}\n{note}")
+                self._show_picture_box()
+            if not text:
+                continue
             ts = _dt.datetime.fromtimestamp(t).strftime("%H:%M:%S")
             col = KIND_COLORS.get(kind, "#dddddd")
             line = (f'<span style="color:#888">{ts}</span> <span style="color:{col}"><b>{html.escape(kind)}</b> '

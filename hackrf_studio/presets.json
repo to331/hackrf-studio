@@ -557,12 +557,13 @@
     [
      108.0,
      "AM",
-     "VOR/ILS beacons (scan, Morse idents)",
-     "Each beacon sends its 3-letter name in Morse",
+     "VOR beacons (scan, direction and name)",
+     "The Decoders tab shows which side of the beacon you are on. Not for navigation",
      {
       "to": 117.95,
       "step": 50,
-      "dec": "CW"
+      "dec": "VOR",
+      "bw": 25000
      }
     ],
     [
@@ -2045,7 +2046,7 @@
      "2 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2129,7 +2130,7 @@
      "6 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2198,7 +2199,7 @@
      "160 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2231,7 +2232,7 @@
      "80 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2259,6 +2260,15 @@
      "Morse practice and bulletins from ARRL HQ",
      {
       "dec": "CW"
+     }
+    ],
+    [
+     3.599,
+     "LSB",
+     "W1AW digital bulletins 3597.5 kHz",
+     "Radioteletype, on days that aren't PSK31 or MFSK16",
+     {
+      "dec": "RTTY"
      }
     ],
     [
@@ -2291,7 +2301,7 @@
      "60 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2357,7 +2367,16 @@
      "40 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
+     }
+    ],
+    [
+     7.0965,
+     "LSB",
+     "W1AW digital bulletins 7095 kHz",
+     "Radioteletype, on days that aren't PSK31 or MFSK16",
+     {
+      "dec": "RTTY"
      }
     ],
     [
@@ -2366,7 +2385,7 @@
      "40 m SSTV",
      "",
      {
-      "ext": "MMSSTV, QSSTV"
+      "dec": "SSTV"
      }
     ],
     [
@@ -2381,7 +2400,7 @@
      "30 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2435,7 +2454,7 @@
      "20 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2448,12 +2467,30 @@
      }
     ],
     [
+     14.085,
+     "LSB",
+     "20 m RTTY (contests)",
+     "Radioteletype, around 14.080 to 14.100",
+     {
+      "dec": "RTTY"
+     }
+    ],
+    [
      14.0956,
      "USB",
      "20 m WSPR",
      "Digital beacons",
      {
       "ext": "WSJT-X"
+     }
+    ],
+    [
+     14.0965,
+     "LSB",
+     "W1AW digital bulletins 14095 kHz",
+     "Radioteletype, on days that aren't PSK31 or MFSK16",
+     {
+      "dec": "RTTY"
      }
     ],
     [
@@ -2468,7 +2505,7 @@
      "20 m SSTV",
      "Slow-scan TV pictures",
      {
-      "ext": "MMSSTV, QSSTV"
+      "dec": "SSTV"
      }
     ],
     [
@@ -2477,7 +2514,7 @@
      "20 m SSTV (alt)",
      "",
      {
-      "ext": "MMSSTV, QSSTV"
+      "dec": "SSTV"
      }
     ],
     [
@@ -2501,7 +2538,7 @@
      "17 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2511,6 +2548,15 @@
      "Digital",
      {
       "ext": "WSJT-X"
+     }
+    ],
+    [
+     18.104,
+     "LSB",
+     "W1AW digital bulletins 18102.5 kHz",
+     "Radioteletype, on days that aren't PSK31 or MFSK16",
+     {
+      "dec": "RTTY"
      }
     ],
     [
@@ -2561,7 +2607,7 @@
      "15 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2571,6 +2617,15 @@
      "Digital beacons",
      {
       "ext": "WSJT-X"
+     }
+    ],
+    [
+     21.0965,
+     "LSB",
+     "W1AW digital bulletins 21095 kHz",
+     "Radioteletype, on days that aren't PSK31 or MFSK16",
+     {
+      "dec": "RTTY"
      }
     ],
     [
@@ -2594,7 +2649,7 @@
      "15 m SSTV",
      "",
      {
-      "ext": "MMSSTV, QSSTV"
+      "dec": "SSTV"
      }
     ],
     [
@@ -2603,7 +2658,7 @@
      "12 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
      }
     ],
     [
@@ -2654,7 +2709,16 @@
      "10 m FT8",
      "Digital",
      {
-      "ext": "WSJT-X"
+      "dec": "FT8"
+     }
+    ],
+    [
+     28.0965,
+     "LSB",
+     "W1AW digital bulletins 28095 kHz",
+     "Radioteletype, on days that aren't PSK31 or MFSK16",
+     {
+      "dec": "RTTY"
      }
     ],
     [
@@ -2696,7 +2760,7 @@
      "10 m SSTV",
      "",
      {
-      "ext": "MMSSTV, QSSTV"
+      "dec": "SSTV"
      }
     ],
     [
@@ -2717,6 +2781,192 @@
    ]
   },
   {
+   "name": "Weather fax (shortwave charts)",
+   "note": "Needs a long-wire antenna. The Weather Service proposed ending these broadcasts near the end of 2026.",
+   "items": [
+    [
+     4.2331,
+     "USB",
+     "Boston, MA weather fax 4235 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     6.3386,
+     "USB",
+     "Boston, MA weather fax 6340.5 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     9.1081,
+     "USB",
+     "Boston, MA weather fax 9110 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     12.7481,
+     "USB",
+     "Boston, MA weather fax 12750 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     4.316,
+     "USB",
+     "New Orleans, LA weather fax 4317.9 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     8.502,
+     "USB",
+     "New Orleans, LA weather fax 8503.9 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     12.788,
+     "USB",
+     "New Orleans, LA weather fax 12789.9 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     17.1445,
+     "USB",
+     "New Orleans, LA weather fax 17146.4 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     4.3441,
+     "USB",
+     "Point Reyes, CA weather fax 4346 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     8.6801,
+     "USB",
+     "Point Reyes, CA weather fax 8682 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     12.7841,
+     "USB",
+     "Point Reyes, CA weather fax 12786 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     17.1493,
+     "USB",
+     "Point Reyes, CA weather fax 17151.2 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     22.5251,
+     "USB",
+     "Point Reyes, CA weather fax 22527 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     2.0521,
+     "USB",
+     "Kodiak, AK weather fax 2054 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     4.2961,
+     "USB",
+     "Kodiak, AK weather fax 4298 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     8.4571,
+     "USB",
+     "Kodiak, AK weather fax 8459 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     12.4106,
+     "USB",
+     "Kodiak, AK weather fax 12412.5 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     9.9806,
+     "USB",
+     "Honolulu, HI weather fax 9982.5 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     11.0881,
+     "USB",
+     "Honolulu, HI weather fax 11090 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ],
+    [
+     16.1331,
+     "USB",
+     "Honolulu, HI weather fax 16135 kHz",
+     "Charts for ships; saved as pictures",
+     {
+      "dec": "FAX"
+     }
+    ]
+   ]
+  },
+  {
    "name": "Satellites and space",
    "note": "Amateur satellite status changes often; check AMSAT before relying on these.",
    "items": [
@@ -2725,6 +2975,16 @@
      "NFM",
      "ISS voice downlink",
      "During ISS passes"
+    ],
+    [
+     145.8,
+     "NFM",
+     "ISS slow-scan TV pictures",
+     "Only during announced events, a few times a year",
+     {
+      "dec": "SSTV",
+      "bw": 25000
+     }
     ],
     [
      145.825,

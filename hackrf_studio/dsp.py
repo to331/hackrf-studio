@@ -272,7 +272,7 @@ MODES = {
     # mode: (intermediate rate target, default bandwidth Hz, allowed bandwidths)
     "WFM": (250_000, 200_000, [150_000, 200_000, 250_000]),
     "NFM": (50_000, 12_500, [6_250, 12_500, 25_000]),
-    "AM": (50_000, 10_000, [5_000, 8_000, 10_000, 15_000]),
+    "AM": (50_000, 10_000, [5_000, 8_000, 10_000, 15_000, 25_000]),
     "USB": (50_000, 3_000, [2_400, 3_000]),
     "LSB": (50_000, 3_000, [2_400, 3_000]),
     "CW": (50_000, 500, [250, 500, 1_000]),
@@ -299,6 +299,7 @@ class Demodulator:
         self._agc = 1.0
         self.audio_gain = 1.0                  # AGC gain applied to the last block (decoders undo it)
         self.mpx: np.ndarray | None = None     # last FM discriminator output (decoders tap this)
+        self.envelope: np.ndarray | None = None  # last AM envelope at if_rate (the VOR decoder taps this)
 
     def _build(self):
         target = MODES[self.mode][0]
@@ -388,7 +389,8 @@ class Demodulator:
                 a = self.deemph.process(a)
             a = self.dcb.process(a)
         elif self.mode == "AM":
-            a = self.dcb.process(np.abs(x).astype(np.float64))
+            self.envelope = np.abs(x).astype(np.float64)
+            a = self.dcb.process(self.envelope)
             a = self._apply_agc(a)
         else:  # SSB
             y = self.ssb_up.process(self.ssb_filter.process(self.ssb_down.process(x)))
