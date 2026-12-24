@@ -1,5 +1,7 @@
 # HackRF Studio
 
+> **Which version is this?** This is the original HackRF Studio (versions 0.x). It only receives. The new version, with transmit and more decoders, is **HackRF Studio 2**: https://github.com/tonydevbuilds/hackrf-studio-2. The two are separate apps, and each one's *Help → Check for updates* only offers its own releases.
+
 **A receive-only radio workbench for the HackRF One on Windows.** Watch the spectrum, listen, decode, map aircraft, ships and drones, scan trunked radio systems and much more, from one app, with no command line. It also runs on macOS and Linux from source.
 
 [**⬇ Download the latest release**](https://github.com/to331/hackrf-studio/releases/latest) · [Step-by-step booklet (PDF)](docs/guide/HackRF-Studio-Guide.pdf) · [User guide](docs/USER_GUIDE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Developing](docs/DEVELOPING.md)
