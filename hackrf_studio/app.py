@@ -16,6 +16,7 @@ from . import __version__, radios, updater
 from .adsb import ADSB_FREQ, ADSB_RATE, AdsbReceiver, AdsbTracker
 from .aircraft_view import AircraftView
 from .alerts_view import AlertsView
+from .bluebox_feed import BlueboxFeed
 from .audio import AudioOutput
 from . import accel, edition, skins, styles, sysmon
 from .monitor_view import LoadMeter
@@ -1979,7 +1980,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lora.stopRequested.connect(self.stop_lora)
         self.lora.showOnMap.connect(self._show_on_map)
         self.tabs.addTab(self.lora, "📡 LoRa / Meshtastic")
-        self.alerts = AlertsView(self.settings)
+        self.bluebox = BlueboxFeed()
+        self.alerts = AlertsView(self.settings, feed=self.bluebox)
         self.alerts.showOnMap.connect(self._show_on_map)
         self.alerts.notify.connect(self._on_alert)
         self.alerts.unreadChanged.connect(self._alerts_tab_title)
@@ -2097,7 +2099,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camfinder.watchVideoRequested.connect(self._camfinder_watch)
         self.tabs.addTab(self.camfinder, "📷 Camera finder")
         from .hotspots_view import HotspotsView
-        self.hotspots = HotspotsView(self.settings)
+        self.hotspots = HotspotsView(self.settings, feed=self.bluebox)
         self.hotspots.startRequested.connect(self.start_hotspots)
         self.hotspots.stopRequested.connect(self.stop_hotspots)
         self.tabs.addTab(self.hotspots, "📶 Wi-Fi hotspots")
@@ -2375,7 +2377,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._mode_gains(32, 30, False)
             f = HotspotFinder(o.get("channels") or [])
         self.engine.tool = f
-        self.hotspots.attach(f)
+        self.hotspots.attach(f, live=isinstance(src, SoapySource))
         self.status("Wi-Fi hotspot locator: hopping channels and listing networks from their beacons.", 8000)
 
     def stop_hotspots(self, leave: bool = True):
@@ -2681,6 +2683,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.status(f"🔔 {alert.title}", 10000)
 
     def _tick_alerts(self):
+        if self.engine.source is not None:       # stopped: what is still arriving came from the last source
+            self.alerts.live = isinstance(self.engine.source, SoapySource)
         fpv = self._fpv_auto.hits if self._fpv_auto is not None else None
         self.alerts.check(adsb_tracker=self.tracker, drone_tracker=self.drone_tracker,
                           ais_tracker=self.engine.decoders.ais, fpv_hits=fpv, home=self.tracker.home)
@@ -3948,6 +3952,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tray.hide()
         self.survey.stop()
         self.finder.stop()
+        self.hotspots.share()
         self.fpv_view.close_recording()
         if self.engine.video is not None:
             try:

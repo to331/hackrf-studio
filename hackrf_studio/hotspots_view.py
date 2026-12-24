@@ -23,8 +23,10 @@ HELP = ("Uses 20 Msps and hops one channel at a time (about 0.6 s each), so a fu
         "about 7 s. <b>Security</b>: Open = no encryption; Enhanced Open = no password but encrypted; WEP = "
         "old and weak; WPA/WPA2/WPA3 = password; Enterprise = company login. Hidden networks show no name. "
         "Signal levels are relative to the HackRF (dBFS), not phone bars: higher is closer. The meter only "
-        "moves while beacons are heard, about ten times a second.")
+        "moves while beacons are heard, about ten times a second. If you use Bluebox, a scan with a radio "
+        "shows up on its Wi-Fi page by itself.")
 COLS = ["Network", "Security", "Signal (dBFS)", "Best", "Ch", "Band", "Maker", "Address (BSSID)", "Last heard"]
+SHARE_EVERY_S = 5.0                 # how often a running scan is handed to Bluebox
 BANDS = {"2.4 GHz (ch 1–11)": H.CH_24, "5 GHz (36–48, 149–165)": H.CH_5}
 OPEN_BG = QtGui.QColor(30, 140, 60)
 
@@ -42,8 +44,12 @@ class HotspotsView(QtWidgets.QWidget):
     startRequested = QtCore.Signal(dict)
     stopRequested = QtCore.Signal()
 
-    def __init__(self, settings: QtCore.QSettings | None = None, parent=None):
+    def __init__(self, settings: QtCore.QSettings | None = None, parent=None, feed=None):
         super().__init__(parent)
+        self.feed = feed                   # bluebox_feed.BlueboxFeed
+        self._live = False
+        self._unshared: list[dict] = []
+        self._shared_at = 0.0
         self.settings = settings
         self.finder: H.HotspotFinder | None = None
         self.rows: list[dict] = []
@@ -152,8 +158,11 @@ class HotspotsView(QtWidgets.QWidget):
             self.settings.setValue("hotspots_5g", self.band_boxes[list(BANDS)[1]].isChecked())
         self.startRequested.emit(o)
 
-    def attach(self, finder) -> None:
+    def attach(self, finder, live: bool = False) -> None:
+        """live: the signal comes from a radio. Recordings and the simulator are never shared."""
+        self.share()
         self.finder = finder
+        self._live = live
         on = finder is not None
         self.btn_start.setEnabled(not on)
         self.btn_stop.setEnabled(on)
@@ -176,10 +185,23 @@ class HotspotsView(QtWidgets.QWidget):
             st += f" · pass {snap['sweeps'] + 1}"
         for note in snap.get("notes") or []:
             st += f" · <span style='color:#c80'>{html.escape(str(note))}</span>"
+        if self.feed is not None and self._live and self.feed.problem:
+            st += f" · <span style='color:#c80'>{html.escape(self.feed.problem)}</span>"
         self.status.setText(st)
         self.rows = list(snap.get("hotspots") or [])
+        if self.feed is not None and self._live:
+            self._unshared = self.rows
+            if time.monotonic() - self._shared_at >= SHARE_EVERY_S:
+                self.share()
         self._fill()
         self._meter(snap.get("meter"))
+
+    def share(self) -> None:
+        """Hand what a live scan has heard to Bluebox."""
+        if self._unshared:
+            self.feed.add_wifi(self._unshared)
+            self._unshared = []
+            self._shared_at = time.monotonic()
 
     def _fill(self) -> None:
         now = time.time() if self.finder is None or self.finder.clock is None else self.finder.clock
@@ -261,6 +283,7 @@ class HotspotsView(QtWidgets.QWidget):
         self.meter_lbl.setText(f"{what}: {lvl:.1f} dB (peak {peak:.1f}){extra}")
 
     def _clear(self):
+        self.share()
         if self.finder is not None:
             self.finder.hotspots.clear()
         self.rows = []

@@ -46,6 +46,7 @@ jobs:
           python tests/test_ism.py
           python tests/test_meters.py
           python tests/test_hotspots.py
+          python tests/test_bluebox_feed.py
           python tests/test_autotune.py
           python tests/test_lockout.py
           python tests/test_tv.py

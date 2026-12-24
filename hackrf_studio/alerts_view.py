@@ -163,9 +163,11 @@ class AlertsView(QtWidgets.QWidget):
     notify = QtCore.Signal(object)             # Alert: one per batch (several at once are folded into one)
     unreadChanged = QtCore.Signal(int)
 
-    def __init__(self, settings: QtCore.QSettings, parent=None):
+    def __init__(self, settings: QtCore.QSettings, parent=None, feed=None):
         super().__init__(parent)
         self.settings = settings
+        self.feed = feed                       # bluebox_feed.BlueboxFeed
+        self.live = False                      # set by the app: the signal comes from a radio
         self.engine = AlertEngine(AlertRules.from_json(settings.value("alert_rules", "")))
         self.unread = 0
         self.last_error = ""
@@ -188,7 +190,7 @@ class AlertsView(QtWidgets.QWidget):
         self.sound_check.setChecked(_setting_bool(settings.value("alert_sound"), True))
         self.sound_check.toggled.connect(lambda on: self.settings.setValue("alert_sound", on))
         test = QtWidgets.QPushButton("🔔 Test alert")
-        test.setToolTip("Make a test alert, to check the pop-up and the sound")
+        test.setToolTip("Make a test alert, to check the pop-up, the sound and the link to Bluebox")
         test.clicked.connect(self.test_alert)
         bar.addWidget(self.popup_check)
         bar.addWidget(self.sound_check)
@@ -405,10 +407,20 @@ class AlertsView(QtWidgets.QWidget):
                 self.stat.setText(f"Alert check failed: {e}")
             return []
         self.add_alerts(alerts)
+        if self.feed is not None:
+            if alerts and self.live:           # not from a recording or the simulator
+                self.feed.add_alerts(alerts)
+            else:
+                self.feed.flush()              # retry what could not be written before
+            if self.feed.problem:
+                self.stat.setText(self.feed.problem)
         return alerts
 
     def test_alert(self) -> None:
-        self.add_alerts([self.engine.test_alert()])
+        alert = self.engine.test_alert()
+        self.add_alerts([alert])
+        if self.feed is not None:
+            self.feed.add_alerts([alert])
 
     def _looking(self) -> bool:
         return self.isVisible() and self.window().isActiveWindow()
