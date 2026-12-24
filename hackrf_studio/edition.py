@@ -147,7 +147,6 @@ def _run_powershell(script: str, timeout: float = 30):
         raw = b"".join(min(ord(ch), 0xFFFD).to_bytes(2, "little") for ch in script)
     enc = base64.b64encode(raw).decode("ascii")
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                           "-OutputFormat", "Text",      # errors as plain text, not XML
                            "-EncodedCommand", enc], capture_output=True, timeout=timeout,
                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -159,6 +158,18 @@ def _decode(b: bytes) -> str:
         except (UnicodeDecodeError, LookupError):
             continue
     return b.decode("utf-8", errors="replace")
+
+
+def _error_text(r) -> str:
+    """Why a script failed. With -EncodedCommand, PowerShell writes its errors as XML."""
+    import html
+    import re
+    text = _decode(r.stderr) or _decode(r.stdout)
+    if "<Objs" in text:
+        text = html.unescape("".join(re.findall(r'<S S="Error">(.*?)</S>', text, re.S)))
+        text = re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m[1], 16)), text)
+        text = re.split(r"\r?\nAt line:", text)[0]           # the rest quotes the script
+    return text.strip()[:300]
 
 
 def create_shortcuts(desktop: bool = True, start_menu: bool = True, exe: str | None = None) -> str:
@@ -177,7 +188,7 @@ def create_shortcuts(desktop: bool = True, start_menu: bool = True, exe: str | N
     except Exception as e:  # noqa: BLE001 - no PowerShell, timed out...
         return f"Couldn't make the shortcuts: {type(e).__name__}: {e}"[:300]
     if r.returncode != 0:
-        return f"Couldn't make the shortcuts: {(_decode(r.stderr) or _decode(r.stdout)).strip()[:300]}"
+        return f"Couldn't make the shortcuts: {_error_text(r)}"
     where = " and ".join(w for w, on in (("the Desktop", desktop), ("the Start menu", start_menu)) if on)
     return f"Added \"{APP_NAME}\" to {where}."
 
@@ -259,7 +270,7 @@ def find_shortcuts_elsewhere() -> list[Shortcut]:
     """This app's shortcuts that open a different copy. Raises if PowerShell can't tell."""
     r = _run_powershell(find_shortcuts_script())
     if r.returncode != 0:
-        raise RuntimeError(_decode(r.stderr).strip()[:300])
+        raise RuntimeError(_error_text(r))
     return shortcuts_elsewhere(parse_shortcuts(_decode(r.stdout)), os.path.abspath(sys.executable))
 
 
@@ -270,7 +281,7 @@ def repoint_shortcuts(paths: list[str]) -> str:
     except Exception as e:  # noqa: BLE001 - no PowerShell, timed out...
         return f"Couldn't change the shortcuts: {type(e).__name__}: {e}"[:300]
     if r.returncode != 0:
-        return f"Couldn't change the shortcuts: {(_decode(r.stderr) or _decode(r.stdout)).strip()[:300]}"
+        return f"Couldn't change the shortcuts: {_error_text(r)}"
     return f"{APP_NAME}'s shortcuts now open this copy."
 
 

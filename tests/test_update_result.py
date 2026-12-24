@@ -173,6 +173,14 @@ def test_shortcut_to_another_copy():
     assert edition.copy_version(st, old.lower()) == "0.10.0" and edition.copy_version(st, exe) == ""
 
 
+def test_powershell_errors_are_readable():
+    xml = ('#< CLIXML\r\n<Objs Version="1.1.0.1"><Obj S="progress"><AV>Preparing modules</AV></Obj>'
+           '<S S="Error">Can\'t save &lt;x&gt;_x000D__x000A_</S><S S="Error">At line:1 char:5_x000D__x000A_</S></Objs>')
+    r = subprocess.CompletedProcess([], 1, b"", xml.encode())
+    assert edition._error_text(r) == "Can't save <x>"
+    assert edition._error_text(subprocess.CompletedProcess([], 1, b"", b"plain\r\n")) == "plain"
+
+
 def test_shortcut_scripts_on_windows():
     if os.name != "nt":
         return
@@ -189,8 +197,8 @@ def test_shortcut_scripts_on_windows():
                    if os.path.exists(s.target))
         # a path the shortcut can't hold: it keeps opening what it did before
         r = edition._run_powershell(edition.repoint_script([lnk], os.path.join(p.tmp, "gone", edition.EXE_NAME)))
-        err = edition._decode(r.stderr)
-        assert r.returncode != 0 and "did not keep the new path" in err and "<Objs" not in err, err
+        assert r.returncode != 0
+        assert edition._error_text(r) == "Windows did not keep the new path", edition._decode(r.stderr)
         r = edition._run_powershell(edition.find_shortcuts_script().replace(
             "[Environment]::GetFolderPath('Desktop')", edition._ps(p.tmp)))
         assert any(os.path.samefile(s.target, exe) for s in edition.parse_shortcuts(edition._decode(r.stdout))
