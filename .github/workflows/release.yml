@@ -103,7 +103,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.release.tag_name }}
-          files: HackRF-Studio-Windows.zip
+          files: |
+            HackRF-Studio-Windows.zip
+            docs/guide/HackRF-Studio-Guide.pdf
 
   # The GPU edition: the same app plus CuPy and the CUDA libraries, built as a separate
   # "HackRF Studio GPU" that installs next to the standard one.
