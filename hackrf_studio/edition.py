@@ -140,7 +140,11 @@ def _run_powershell(script: str, timeout: float = 30):
     the trip (a plain command line goes through the console code page)."""
     import base64
     import subprocess
-    enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    try:
+        raw = script.encode("utf-16-le")
+    except LookupError:            # 0.11/0.12 bundles lacked the utf_16_le codec (Tony's PC, 2026-12-23)
+        raw = b"".join(min(ord(ch), 0xFFFD).to_bytes(2, "little") for ch in script)
+    enc = base64.b64encode(raw).decode("ascii")
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-EncodedCommand", enc], capture_output=True, timeout=timeout,
                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

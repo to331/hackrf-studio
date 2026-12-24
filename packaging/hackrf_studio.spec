@@ -136,7 +136,7 @@ a = Analysis(
     pathex=[ROOT],
     binaries=binaries,
     datas=datas,
-    hiddenimports=["SoapySDR", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
+    hiddenimports=["encodings.utf_16_le", "encodings.utf_16", "encodings.utf_32_le", "SoapySDR", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
                    "sounddevice", "scipy.signal", "scipy.special", "scipy.ndimage", "openpyxl",
                    "hackrf_studio.fpv", "hackrf_studio.decoders.ble", "hackrf_studio.decoders.wifi",
                    "hackrf_studio.decoders.remoteid", "hackrf_studio.firmware", "hackrf_studio.firmware_view", "hackrf_studio.drones", "hackrf_studio.avi",

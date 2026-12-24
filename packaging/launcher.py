@@ -277,6 +277,7 @@ def _self_test(out_path: str) -> int:
         m = sysmon.CpuMonitor()
         m.sample()
         script = edition.shortcut_script(desktop=True)
+        "x".encode("utf-16-le")        # the shortcut script is sent to PowerShell in UTF-16 (0.12.0 lacked it)
         if "GetFolderPath('Desktop')" not in script or edition.APP_NAME + ".lnk" not in script:
             raise RuntimeError("bad shortcut script")
         return f"CPU monitor via {m.source}, shortcuts for {edition.APP_NAME}"
