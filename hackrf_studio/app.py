@@ -1788,10 +1788,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.start_btn.setText("▶ Start")
             self.status("Stopped")
             return
-        if self.survey.is_running():
-            self.survey.stop()
-        if self.finder.is_running():
-            self.finder.stop()
+        self._stop_sweeps()
         rate = self.rate_combo.currentData()
         listen = self.engine.listen_freq
         center = listen - self._tune_offset()
@@ -2107,6 +2104,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sensors.showUnknownChanged.connect(
             lambda on: self._extra_kind == "ism" and setattr(self.engine.extra, "show_unknown", on))
         self.sensors_host = self._host("🌡 Sensors && meters", [(self.sensors, "🌡 Sensors (315 / 433 / 915 MHz)")])
+        from .remotefinder import RemoteFinderView
+        self.remote_finder = RemoteFinderView(self.settings)
+        self.remote_finder.deviceNeeded.connect(self.on_remote_finder_needs_device)
+        self.remote_finder.nameRequested.connect(self.name_remote)
+        self.sensors_host.addTab(self.remote_finder, "🔎 Remote frequency finder")
         self.sonde_tracker = SondeTracker()
         self.aircraft.sondes = self.sonde_tracker
         self.sonde = SondeView(self.sonde_tracker, self.settings)
@@ -2645,6 +2647,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if kind == "ism":
                 for ev in rx.take_events():
                     self.sensor_tracker.handle(ev)
+                    self.aircraft.sensor_feed(ev)
                 self.sensors.refresh(rx.stats())
             elif kind == "sonde":
                 for f in rx.take_frames():
@@ -3071,10 +3074,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.stop_ais()
         if self.engine.scanner is not None:
             self.stop_scan()
-        if self.survey.is_running():
-            self.survey.stop()
-        if self.finder.is_running():
-            self.finder.stop()
+        self._stop_sweeps()
         if keep != "extra":
             self._stop_extra()
         self._stop_drone_modes(leave=False, keep=keep)
@@ -3483,19 +3483,38 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setCurrentWidget(self.survey)
         self.status("Press ▶ Start survey to sweep this range (the radio view pauses while it runs).")
 
-    def on_survey_needs_device(self):
-        self.survey.simulate = self.src_combo.currentIndex() == 1
-        if self.finder.is_running():
-            self.finder.stop()
+    def _stop_sweeps(self, keep=None):
+        """Stop every hackrf_sweep page but `keep`: only one program can use the HackRF."""
+        for page in (self.survey, self.finder, getattr(self, "remote_finder", None)):
+            if page is not None and page is not keep and page.is_running():
+                page.stop()
+
+    def _hand_radio_to(self, page):
+        page.simulate = self.src_combo.currentIndex() == 1
+        self._stop_sweeps(keep=page)
         if self.engine.source is not None and not isinstance(self.engine.source, FileSource):
             self.start_btn.setChecked(False)
 
+    def on_survey_needs_device(self):
+        self._hand_radio_to(self.survey)
+
     def on_finder_needs_device(self):
-        self.finder.simulate = self.src_combo.currentIndex() == 1
-        if self.survey.is_running():
-            self.survey.stop()
-        if self.engine.source is not None and not isinstance(self.engine.source, FileSource):
-            self.start_btn.setChecked(False)
+        self._hand_radio_to(self.finder)
+
+    def on_remote_finder_needs_device(self):
+        self._hand_radio_to(self.remote_finder)
+
+    def name_remote(self, hz: float):
+        """Remote finder: listen there with the sensor receiver, which names the type of remote."""
+        band = self.sensors.band
+        i = min(range(band.count()), key=lambda k: abs((band.itemData(k) or 0) - hz))
+        if abs((band.itemData(i) or 0) - hz) > 200e3:
+            i = band.findData(None)
+            self.sensors.custom_mhz.setValue(hz / 1e6)
+        band.setCurrentIndex(i)
+        self._show(self.sensors.rem_table)
+        self.start_sensors(float(self.sensors.selected_frequency()))
+        self.status("Press the remote again: its type shows up in the Remotes list.", 10000)
 
     def on_survey_tune(self, hz: float):
         near = find_nearest(self.presets.all_presets(), hz, 150e3)
@@ -4077,8 +4096,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.aircraft.gps.stop()
         if self.tray is not None:
             self.tray.hide()
-        self.survey.stop()
-        self.finder.stop()
+        self._stop_sweeps()
         self.fpv_view.close_recording()
         if self.engine.video is not None:
             try:

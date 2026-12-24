@@ -7,7 +7,7 @@ device decoder in ism_proto.DEVICES gets the pulse list of its modulation.  A
 decoder only reports a message that passes its protocol's checks (CRC,
 checksum, parity, repeats).  Bursts nobody claims are reported as "Unknown"
 with their timing and a best-guess bit dump (like rtl_433 -A), so new devices
-are at least visible.
+are at least visible.  Remotes and key fobs are named by type only (remotes.py): codes are never kept.
 
 PHY, per block of HackRF IQ (complex64 at fs, any rate from 250 ksps up):
 
@@ -48,6 +48,7 @@ import numpy as np
 from scipy import signal as ssig
 
 from . import ism_proto as P
+from . import remotes
 
 __all__ = ["IsmReceiver", "SensorTracker", "ism_modulate", "plan_tuning", "BANDS", "demo_burst"]
 
@@ -754,11 +755,21 @@ class IsmReceiver:
         add(P.decode_pulses(ook_p, ook_g, False, self.devices), "OOK")
         for p_, g_, dev, mid in fsk_lists:
             add(P.decode_pulses(p_, g_, True, self.devices), "FSK", dev, mid)
+        clean = None
         if not events:                      # weak signals: noise spikes split the gaps
             clean = _drop_spikes(ook_p, ook_g)
             if clean:
                 add(P.decode_pulses(*clean, False, self.devices), "OOK")
 
+        if not events:
+            who = remotes.identify(ook_p, ook_g)
+            if who is None and clean:
+                who = remotes.identify(*clean)
+            if who:                         # only the type: a remote's code is never shown or kept
+                events.append({"model": who["name"], "id": None, "channel": None, "kind": "remote",
+                               "protocol": who["name"], "modulation": "OOK", "mic": "", "raw": "",
+                               "repeats": who["repeats"],
+                               "fields": {"code": who["code"], "bits": who["bits"]}, **base})
         if events:
             return events, []
         # unknown signal: report the richest pulse list

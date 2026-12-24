@@ -216,7 +216,7 @@ ROUND_TRIPS = [
     (T.hyundai_vdo, {}, "Hyundai-VDO", "1d2e3f40", None, {"pressure_kPa": 233.8, "temperature_C": 24}),
     (T.elantra2012, {}, "Elantra2012", "12345678", None, {"pressure_kPa": 230, "temperature_C": 21}),
     (T.gm_aftermarket, {}, "GM-Aftermarket", "0078491766", None, {"pressure_kPa": 225.5, "temperature_C": 23}),
-    (T.ev1527, {"code": 0x5A3C1, "cmd": 4}, "Generic-Remote", 0x5A3C, None, {"cmd": 0x14}),
+    (T.ev1527, {"code": 0x5A3C1, "cmd": 4}, "Princeton/EV1527/PT2262", None, None, {"code": "fixed", "bits": 24}),
     (T.honeywell, {"channel": 8, "sid": 0xAA99B, "event": 0x80}, "Honeywell-Security", 0xAA99B, 8,
      {"contact_open": 1, "battery_ok": 1}),
 ]
@@ -236,7 +236,8 @@ def test_round_trip_every_protocol():
             assert e["id"] == sid and e["channel"] == ch, (fn.__name__, e["id"], e["channel"])
             check_fields(e["fields"], fields, fn.__name__)
             assert abs(e["freq_offset_hz"] - off) < 25e3, (fn.__name__, e["freq_offset_hz"], off)
-            assert e["modulation"] == mod and e["protocol"] and e["raw"]
+            assert e["modulation"] == mod and e["protocol"]
+            assert bool(e["raw"]) == (e["kind"] != "remote")        # a remote's code is never kept
             assert -60 < e["rssi_db"] < 10 and e["snr_db"] > 10
             assert len(decoded(evs)) == 1, [(x["model"], x["id"]) for x in evs]
 

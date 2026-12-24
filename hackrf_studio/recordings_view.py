@@ -21,9 +21,10 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 IQ, AUDIO, VIDEO, PICTURE, WEATHER, LOG, OTHER = ("IQ recording", "Audio", "Video", "Picture", "Weather image",
                                                   "Log", "Other")
-TYPES = [IQ, AUDIO, VIDEO, PICTURE, WEATHER, LOG, OTHER]
+SUB = "Flipper .sub"
+TYPES = [IQ, AUDIO, VIDEO, PICTURE, WEATHER, SUB, LOG, OTHER]
 TYPE_FILTERS = [("All files", ""), ("IQ recordings", IQ), ("Audio", AUDIO), ("Video", VIDEO),
-                ("Pictures", PICTURE), ("Weather images", WEATHER), ("Logs", LOG), ("Other", OTHER)]
+                ("Pictures", PICTURE), ("Weather images", WEATHER), ("Flipper .sub files", SUB), ("Logs", LOG), ("Other", OTHER)]
 SIGMF_EXTS = (".sigmf-data", ".sigmf-meta")
 RAW_IQ_EXTS = {".cs8", ".s8", ".iq8", ".cs16", ".cf32", ".cfile", ".fc32", ".iq", ".bin", ".raw"}
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg"}
@@ -82,6 +83,8 @@ def classify(name: str) -> str:
         return VIDEO
     if ext in IMAGE_EXTS:
         return WEATHER if _WEATHER_RX.search(os.path.basename(low)) else PICTURE
+    if ext == ".sub":
+        return SUB
     if ext in LOG_EXTS:
         return LOG
     return OTHER
@@ -391,6 +394,11 @@ class RecordingsView(QtWidgets.QWidget):
         refresh.setToolTip("Read the folder again")
         refresh.clicked.connect(lambda: self.refresh(force=True))
         top.addWidget(refresh)
+        open_sub = QtWidgets.QPushButton("Open .sub file…")
+        open_sub.setToolTip("View a Flipper Zero .sub file from anywhere: its pulses, and what kind of remote or\n"
+                            "sensor sent it. Codes are not shown.")
+        open_sub.clicked.connect(self.pick_sub)
+        top.addWidget(open_sub)
         open_folder = QtWidgets.QPushButton("Open folder")
         open_folder.setToolTip("Open the recordings folder in Explorer")
         open_folder.clicked.connect(self.open_folder)
@@ -725,6 +733,8 @@ class RecordingsView(QtWidgets.QWidget):
                 lines.append(f"{html.escape(k)}: {html.escape(val)}" if k else f"<i>{html.escape(val)}</i>")
         if len(e.files) > 1:
             lines.append("Files: " + ", ".join(html.escape(os.path.basename(f)) for f in e.files))
+        if e.kind == SUB:
+            lines.append(self._cache.get(e.path, (e.size, e.mtime), self._sub_details))
         if e.kind == LOG:
             lines.append("<pre>" + html.escape(self._head(e.path)) + "</pre>")
         self.preview_text.setText("<br>".join(lines))
@@ -762,6 +772,8 @@ class RecordingsView(QtWidgets.QWidget):
     def open_entry(self, e: RecEntry) -> None:
         if e.playable_iq:
             self.openIqRequested.emit(e.path)
+        elif e.kind == SUB:
+            self.show_sub(e.path)
         elif os.path.exists(e.path):
             self._open_external(e.path)
 
@@ -769,6 +781,31 @@ class RecordingsView(QtWidgets.QWidget):
         e = self.current_entry()
         if e is not None:
             self.open_entry(e)
+
+    def pick_sub(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open a Flipper .sub file", self.current_folder(),
+                                                        "Flipper Sub-GHz (*.sub)")
+        if path:
+            self.show_sub(path)
+
+    def show_sub(self, path: str) -> None:
+        from .sub_view import SubDialog
+        try:
+            dlg = SubDialog(path, self)
+        except (OSError, ValueError) as ex:
+            self._show_error("Flipper .sub file", str(ex))
+            return
+        dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dlg.show()
+
+    @staticmethod
+    def _sub_details(path: str) -> str:
+        from . import sub_view, subfile
+        try:
+            s = subfile.load(path)
+            return sub_view.details_html(s, sub_view.describe(s))
+        except (OSError, ValueError) as ex:
+            return html.escape(str(ex))
 
     def show_selected(self) -> None:
         e = self.current_entry()

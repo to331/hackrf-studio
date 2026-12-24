@@ -28,7 +28,8 @@ HELP = ("<b>Antenna</b>: a quarter wave is about <b>17 cm</b> at 433 MHz, <b>8 c
         "<b>Tyre sensors</b> (TPMS, 315 MHz in the US, 433 MHz in Europe) mostly transmit while the car "
         "is moving, or for a minute after it starts. Sensors you don't own show up too - that's normal, "
         "the band is shared by the whole neighbourhood. "
-        "<b>Unknown signals</b> are bursts no decoder recognised (remotes, doorbells, other brands): "
+        "<b>Remotes</b> are named by type only: their codes are never shown or kept. "
+        "<b>Unknown signals</b> are bursts no decoder recognised (other remotes, doorbells, other brands): "
         "their timing and bits are shown so you can tell them apart.")
 
 CUSTOM = "Custom…"
@@ -38,11 +39,12 @@ LOG_COLS = ["Time", "Model", "ID", "Ch", "Readings", "Battery", "Modulation", "R
             "Offset (kHz)", "Raw"]
 UNK_COLS = ["Time", "Modulation", "Offset (kHz)", "Duration (ms)", "Pulses", "Pulse widths (µs)",
             "Gap widths (µs)", "Guess", "Bits", "RSSI (dB)"]
+REM_COLS = ["Type", "Code", "Length", "Presses", "Last seen", "RSSI (dB)", "Offset (kHz)"]
 MAX_LOG_ROWS = 3000
 MAX_UNK_ROWS = 1000
 
 KIND_LABEL = {"weather": "Weather", "tpms": "Tyre (TPMS)", "security": "Security / remote",
-              "meter": "Meter", "unknown": "Unknown"}
+              "meter": "Meter", "remote": "Remote / key fob", "unknown": "Unknown"}
 
 # fields shown in their own columns or not as readings
 _SKIP = {"temperature_C", "humidity", "battery_ok", "mic"}
@@ -275,6 +277,9 @@ class SensorsView(QtWidgets.QWidget):
         self.tabs.addTab(self.log_table, "📜 Log")
         self.unk_table = _table(UNK_COLS, sortable=False)
         self.tabs.addTab(self.unk_table, "❓ Unknown")
+        self.rem_table = _table(REM_COLS)
+        self.rem_table.setToolTip("Remotes and key fobs, by type. Their codes are never shown or kept.")
+        self.tabs.addTab(self.rem_table, "🔑 Remotes")
         right.addWidget(self.tabs, 1)
         bar = QtWidgets.QHBoxLayout()
         exp_dev = QtWidgets.QPushButton("Export devices…")
@@ -326,7 +331,7 @@ class SensorsView(QtWidgets.QWidget):
 
     def _unknown_toggled(self, on: bool):
         self.settings.setValue("sensors_show_unknown", bool(on))
-        self.tabs.setTabVisible(2, bool(on))
+        self.tabs.setTabVisible(self.tabs.indexOf(self.unk_table), bool(on))
         self.showUnknownChanged.emit(bool(on))
 
     # ---- run ----------------------------------------------------------------------------------
@@ -353,6 +358,7 @@ class SensorsView(QtWidgets.QWidget):
         self.dev_table.setRowCount(0)
         self.log_table.setRowCount(0)
         self.unk_table.setRowCount(0)
+        self.rem_table.setRowCount(0)
         self._version = -1
         self._last_log_seq = 0
         self._last_unk_seq = 0
@@ -397,6 +403,8 @@ class SensorsView(QtWidgets.QWidget):
         self.stat.setText(f"{n} devices · {c.get('decoded', 0)} readings")
 
     def _fill_devices(self, devs: list[dict], now: float):
+        self._fill_remotes([d for d in devs if d.get("kind") == "remote"], now)
+        devs = [d for d in devs if d.get("kind") != "remote"]
         t = self.dev_table
         sort_col = t.horizontalHeader().sortIndicatorSection()
         sort_ord = t.horizontalHeader().sortIndicatorOrder()
@@ -409,7 +417,7 @@ class SensorsView(QtWidgets.QWidget):
             ko, kv = _khz(d.get("freq_offset_hz"))
             cells = [
                 _item(str(d.get("model", ""))),
-                _item(str(d.get("id", "")), d.get("id")),
+                _item("" if d.get("id") is None else str(d["id"]), d.get("id")),
                 _item("" if d.get("channel") is None else str(d.get("channel")), d.get("channel")),
                 _item(KIND_LABEL.get(d.get("kind", ""), str(d.get("kind", "")))),
                 _item(fmt_temp(tc), tc),
@@ -429,6 +437,23 @@ class SensorsView(QtWidgets.QWidget):
         if sort_col >= 0:
             t.sortItems(sort_col, sort_ord)
 
+    def _fill_remotes(self, rems: list[dict], now: float):
+        t = self.rem_table
+        t.setSortingEnabled(False)
+        t.setRowCount(len(rems))
+        for r, d in enumerate(rems):
+            f = d.get("fields", {})
+            ko, kv = _khz(d.get("freq_offset_hz"))
+            code = "Rolling (changes every press)" if f.get("code") == "rolling" else "Fixed (same every press)"
+            for c, it in enumerate((_item(str(d.get("model", ""))), _item(code),
+                                    _item(f"{f.get('bits', '')} bits", f.get("bits")),
+                                    _item(str(d.get("count", 0)), d.get("count", 0)),
+                                    _item(_ago(d.get("last_seen"), now), d.get("last_seen")),
+                                    _item("" if d.get("rssi_db") is None else f"{d['rssi_db']:.1f}", d.get("rssi_db")),
+                                    _item(ko, kv))):
+                t.setItem(r, c, it)
+        t.setSortingEnabled(True)
+
     def _add_log(self, log: list[dict]):
         new = [e for e in log if e.get("seq", 0) > self._last_log_seq]
         if not new:
@@ -439,7 +464,7 @@ class SensorsView(QtWidgets.QWidget):
             f = e.get("fields", {})
             ko, _ = _khz(e.get("freq_offset_hz"))
             t.insertRow(0)
-            vals = [_ts(e.get("time")), str(e.get("model", "")), str(e.get("id", "")),
+            vals = [_ts(e.get("time")), str(e.get("model", "")), "" if e.get("id") is None else str(e["id"]),
                     "" if e.get("channel") is None else str(e.get("channel")),
                     readings(f, with_temp_hum=True), fmt_battery(f.get("battery_ok")),
                     str(e.get("modulation", "")),

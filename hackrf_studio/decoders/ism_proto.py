@@ -1303,19 +1303,6 @@ def decode_elantra2012(rows: list[str]) -> list[dict]:
 
 
 # ---- security / remotes / meters ---------------------------------------------------
-def decode_generic_remote(rows: list[str]) -> list[dict]:
-    if not rows or len(rows[0]) != 25:
-        return []
-    row = invert(rows[0][:24]) + rows[0][24]
-    b = to_bytes(row, 0, 32)
-    if not (b[3] & 0x80) or (b[0] == 0 and b[1] == 0) or b[2] == 0:
-        return []
-    full = b[0] << 16 | b[1] << 8 | b[2]
-    tri = "".join("0ZX1"[(full >> i) & 3] for i in range(22, -1, -2))
-    return [_ev("Generic-Remote", b[0] << 8 | b[1], None, {"cmd": b[2], "tristate": tri}, b[:3], "NONE",
-                kind="security")]
-
-
 def decode_honeywell(rows: list[str]) -> list[dict]:
     if len(rows) != 1 or len(rows[0]) < 120:
         return []
@@ -1374,8 +1361,6 @@ DEVICES: list[Device] = [
     Device("Nexus/FreeTec NC-7345/TFA 30.3209", "OOK_PPM", 1000, 2000, 5000, decode_nexus, gap=3000,
            source="nexus.c"),
     Device("Prologue/FreeTec NC-7104", "OOK_PPM", 2000, 4000, 10000, decode_prologue, gap=7000, source="prologue.c"),
-    Device("Generic remote SC226x/EV1527", "OOK_PWM", 464, 1404, 1800, decode_generic_remote, tolerance=200,
-           source="generic_remote.c", kind="security"),
     Device("Honeywell/2GIG door/window", "OOK_PCM", 136, 136, 408, decode_honeywell, source="honeywell.c",
            kind="security"),
     Device("Schrader TPMS", "OOK_MC_ZEROBIT", 120, 0, 480, decode_schrader, source="schraeder.c", kind="tpms"),

@@ -302,7 +302,7 @@ DEMO = [
     ("Toyota", toyota, {}),
     ("Fineoffset-WH24", fineoffset_wh24, {}),
     ("AmbientWeather-WH31E", wh31e, {}),
-    ("Generic-Remote", ev1527, {}),
+    ("Princeton/EV1527/PT2262", ev1527, {}),
     ("Ford", ford, {}),
     ("Prologue-TH", prologue, {}),
 ]

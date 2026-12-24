@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtWidgets
 from . import gps as G
 from .adsb import AdsbTracker
 from .heatmap import HeatLogger, band_power
+from .sensormap import SensorMap
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
@@ -98,6 +99,8 @@ class AircraftView(QtWidgets.QWidget):
         self._heat_drawn = -1
         self._heat_draw_t = 0.0
         self._last_level = None
+        self.sensor_map = SensorMap()
+        self._sensors_drawn = 0
 
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(4, 4, 4, 4)
@@ -146,6 +149,7 @@ class AircraftView(QtWidgets.QWidget):
         v.addLayout(bar)
         v.addLayout(self._build_location_row(settings))
         v.addLayout(self._build_heat_row(settings))
+        v.addLayout(self._build_sensor_row(settings))
 
         # ---- map + table ---------------------------------------------------
         split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
@@ -469,6 +473,61 @@ class AircraftView(QtWidgets.QWidget):
         self._js("heatFit()")
         self.heat_lbl.setText(f"Opened {os.path.basename(path)}: {sm['samples']} samples, {sm['cells']} squares.")
 
+    # ---- sensor map ------------------------------------------------------------------
+    def _build_sensor_row(self, settings):
+        row = QtWidgets.QHBoxLayout()
+        self.sensor_chk = QtWidgets.QCheckBox("🌡 Put weather sensors on the map as I drive")
+        self.sensor_chk.setToolTip("While the Sensors tab listens, marks where each weather sensor was strongest.\n"
+                                   "Tyre sensors, remotes and alarm sensors are never put on the map.")
+        self.sensor_chk.setChecked(str(settings.value("sensor_map", "false")).lower() == "true")
+        self.sensor_chk.toggled.connect(lambda on: settings.setValue("sensor_map", "true" if on else "false"))
+        row.addWidget(self.sensor_chk)
+        for text, fn, tip in (("Clear", self._sensors_clear, "Take the sensors off the map."),
+                              ("Save…", self._sensors_save, "Save the sensors and their places as CSV.")):
+            b = QtWidgets.QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        self.sensor_lbl = QtWidgets.QLabel("")
+        self.sensor_lbl.setStyleSheet("color:#9e9e9e")
+        row.addWidget(self.sensor_lbl, 1)
+        return row
+
+    def sensor_feed(self, ev: dict):
+        """The app hands over every decoded sensor message."""
+        if not self.sensor_chk.isChecked():
+            return
+        fix = self.gps_fix()
+        if fix is None:
+            self.sensor_lbl.setText("Waiting for a live location (GPS or Windows Location above).")
+        elif self.sensor_map.add(ev, fix.lat, fix.lon):
+            n = len(self.sensor_map.points)
+            self.sensor_lbl.setText(f"{n} sensor{'' if n == 1 else 's'} on the map")
+
+    def _sensors_clear(self):
+        self.sensor_map.clear()
+        self.sensor_lbl.setText("Cleared.")
+
+    def _sensors_save(self):
+        if not self.sensor_map.points:
+            self.sensor_lbl.setText("Nothing to save yet.")
+            return
+        folder = str(self.settings.value("rec_dir", os.path.expanduser("~")))
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save sensor map", os.path.join(folder, time.strftime("sensormap_%Y%m%d_%H%M%S.csv")), "CSV (*.csv)")
+        if path:
+            try:
+                self.sensor_lbl.setText(f"Saved {self.sensor_map.save_csv(path)} sensors to {path}")
+            except OSError as e:
+                self.sensor_lbl.setText(f"Couldn't save: {e}")
+
+    def _draw_sensors(self):
+        if self.sensor_map.version != self._sensors_drawn and self._map_ready:
+            from .sensors_view import readings
+            self._sensors_drawn = self.sensor_map.version
+            pts = self.sensor_map.snapshot(lambda f: readings(f, with_temp_hum=True))
+            self._js(f"updateSensors({json.dumps(pts)})")
+
     # ---- Meshtastic --------------------------------------------------------------------
     def _mesh_clicked(self, row, _col):
         la, lo = self.mesh_table.item(row, 7), self.mesh_table.item(row, 8)
@@ -565,6 +624,7 @@ class AircraftView(QtWidgets.QWidget):
         self.rid_btn.blockSignals(False)
 
     def refresh(self, receiver_stats: str = ""):
+        self._draw_sensors()
         snap = self.tracker.snapshot()
         self._js(f"updateAircraft({json.dumps(snap)})")
         parts = []

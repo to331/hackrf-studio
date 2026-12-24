@@ -55,12 +55,13 @@ const shipLayer = L.layerGroup().addTo(map);
 const aprsLayer = L.layerGroup().addTo(map);
 const droneLayer = L.layerGroup().addTo(map);
 const meshLayer = L.layerGroup().addTo(map);
+const sensorLayer = L.layerGroup().addTo(map);
 const heatLayer = L.layerGroup().addTo(map);
 const sondeLayer = L.layerGroup().addTo(map);
 const acarsLayer = L.layerGroup().addTo(map);
 L.control.layers({ 'Dark': dark, 'Streets': streets, 'Satellite': satellite, 'OpenStreetMap': osm },
                  { 'Aircraft': aircraftLayer, 'Ships (AIS)': shipLayer, 'APRS stations': aprsLayer,
-                   'Drones (Remote ID)': droneLayer, 'Meshtastic nodes (LoRa)': meshLayer,
+                   'Drones (Remote ID)': droneLayer, 'Meshtastic nodes (LoRa)': meshLayer, 'Weather sensors': sensorLayer,
                    'Signal heat map': heatLayer,
                    'Weather balloons': sondeLayer, 'ACARS positions': acarsLayer }).addTo(map);
 L.control.scale({ imperial: true, metric: true }).addTo(map);
@@ -355,6 +356,17 @@ function moveHome(lat, lon, acc, follow) {
   if (follow) map.panTo([lat, lon], { animate: false });
 }
 function focusPoint(lat, lon, zoom) { map.setView([lat, lon], Math.max(map.getZoom(), zoom || 14)); }
+
+// ---- weather sensors heard while driving ---------------------------------------
+function updateSensors(list) {
+  sensorLayer.clearLayers();
+  for (const s of list) {
+    L.circleMarker([s.lat, s.lon], { radius: 6, color: '#111', weight: 1, fillColor: '#26c6da', fillOpacity: 0.9 })
+      .bindTooltip(`<b>${esc(s.name)}</b><br>${esc(s.text)}<br>heard ${s.count}x, strongest ${s.rssi} dB`,
+                   { className: 'lbl', direction: 'right', offset: [8, 0] })
+      .addTo(sensorLayer);
+  }
+}
 
 // ---- Meshtastic nodes ----------------------------------------------------------
 const meshNodes = {};

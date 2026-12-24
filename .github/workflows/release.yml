@@ -69,6 +69,7 @@ jobs:
           python tests/test_update_result.py
           python tests/test_layout_cleanup.py
           python tests/test_explain.py
+          python tests/test_flipper.py
           python tests/test_gpu.py
           python tests/test_gpu_controls.py
 
