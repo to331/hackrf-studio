@@ -123,7 +123,7 @@ class Preset:
         return d
 
     @classmethod
-    def from_json(cls, d: dict, user: bool = False) -> "Preset":
+    def from_json(cls, d: dict, user: bool = False) -> Preset:
         keys = {"freq", "mode", "name", "note", "bw", "rate", "to", "step", "dec", "ext"}
         return cls(**{k: v for k, v in d.items() if k in keys}, user=user)
 
@@ -138,7 +138,7 @@ def item_to_preset(it: list, category: str = "") -> Preset:
 
 
 def load_builtin(path: str = BUILTIN) -> list[tuple[str, str, list[Preset]]]:
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     out = []
     for c in data["categories"]:

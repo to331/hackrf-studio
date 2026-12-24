@@ -163,7 +163,7 @@ class AlertRules:
         return json.dumps(self.to_dict())
 
     @classmethod
-    def from_dict(cls, d) -> "AlertRules":
+    def from_dict(cls, d) -> AlertRules:
         r = cls()
         if not isinstance(d, dict):
             return r
@@ -187,7 +187,7 @@ class AlertRules:
         return r
 
     @classmethod
-    def from_json(cls, s) -> "AlertRules":
+    def from_json(cls, s) -> AlertRules:
         if isinstance(s, (bytes, bytearray)):
             s = s.decode("utf-8", "replace")
         if isinstance(s, list):          # QSettings ini files can split a string with commas

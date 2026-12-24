@@ -17,7 +17,7 @@ Rows are Python strings of '0'/'1'.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from collections.abc import Callable
 
 # ---------------------------------------------------------------------------
 # bit helpers

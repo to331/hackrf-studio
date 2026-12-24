@@ -531,7 +531,7 @@ def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, sear
                        "fs_channel": fs_ch, "filter_half_bw": half_bw}
 
     # ---- 5. classify ----------------------------------------------------------------------
-    sc = {k: 0.0 for k in MOD_CLASSES}
+    sc = dict.fromkeys(MOD_CLASSES, 0.0)
     l1, l2, l4, l8 = lines[1][0], lines[2][0], lines[4][0], lines[8][0]
     detail = ""
     if narrow_bins and cv < 0.35 and not ook:

@@ -1,22 +1,24 @@
 # 1. Install or update the app
 
-There are two editions. **HackRF Studio** runs everything on the processor. **HackRF Studio GPU** also uses an NVIDIA graphics card, and it's the one to use on your PC with the RTX 3060.
+This guide is for **HackRF Studio 2** (version 2.x), which receives and transmits. The original **HackRF Studio** (version 0.x) only receives and has its own guide. Both can be on the same PC: the title bar says which one you're in.
+
+Version 2 has two editions. **HackRF Studio 2** runs everything on the processor. **HackRF Studio 2 GPU** also uses an NVIDIA graphics card.
 
 **Update from inside the app (easiest)**
 
-1. Open HackRF Studio.
+1. Open HackRF Studio 2.
 2. Click **Help**, then **Check for updates…**.
 3. When it asks "Download and install it now?", click **Yes**. The GPU edition is about 1.1 GB, so give it time. The radio stays off while it downloads.
 4. When the download finishes, the app closes, installs the update and opens again by itself.
-5. Check the title bar at the top of the window. It should say **HackRF Studio GPU 0.12.0**.
+5. Check the title bar at the top of the window. It should say **HackRF Studio 2** (or **HackRF Studio 2 GPU**) and the new version.
 
-**Install by hand (if the update check fails)**
+**Install by hand (the first time, or if the update check fails)**
 
-1. Close HackRF Studio.
-2. Go to github.com/tonydevbuilds/hackrf-studio/releases and download **HackRF-Studio-GPU-Windows.zip**.
+1. Close HackRF Studio 2 if it's open.
+2. Go to github.com/tonydevbuilds/hackrf-studio-2/releases and download **HackRF-Studio-2-GPU-Windows.zip** (NVIDIA card) or **HackRF-Studio-2-Windows.zip**.
 3. Right-click the zip and choose **Extract All…**.
-4. Copy everything in the extracted folder over your current install, and click **Replace** when Windows asks.
-5. Open the app. The title bar should say 0.12.0.
+4. The first time, put the extracted folder somewhere of its own, not over the original HackRF Studio. For an update, copy everything over your current HackRF Studio 2 folder and click **Replace** when Windows asks.
+5. Open the app. The title bar should say HackRF Studio 2 and the version. The first time, it copies your settings and scanner favorites from the original app.
 
 **First start**
 
@@ -28,17 +30,17 @@ There are two editions. **HackRF Studio** runs everything on the processor. **Ha
 
 # 2. Check the graphics card
 
-The GPU edition makes the waterfall, the listening filter and the multi-channel decoders faster by sending that work to the NVIDIA card. Your Zotac RTX 3060 (12 GB) is fully supported.
+The GPU edition makes the waterfall, the listening filter and the multi-channel decoders faster by sending that work to the NVIDIA card. Any GTX 900 series card or newer works.
 
 **Check that the app uses the card**
 
 ![When the card is in use, the bottom-right corner shows it in green](gpu_ok.png)
 
-1. Open HackRF Studio GPU.
+1. Open HackRF Studio 2 GPU.
 2. Look at the bottom-right corner. A yellow "GPU: not found, using the processor" means the card isn't in use.
 3. Click **Tools**, then **GPU acceleration…**.
 4. When the card works, the top line shows its name, cores and memory. Below that, a table lists each job and whether it runs on the **GPU** or the **processor**. The app times both and uses the faster one.
-5. When it doesn't work, the window says so and shows the reason in small grey text. Click **Copy details** and paste it into the chat with Claude.
+5. When it doesn't work, the window says so and shows the reason in small grey text. Click **Copy details** to copy it for a bug report.
 
 **Update the NVIDIA driver (only if the card isn't found)**
 
@@ -51,11 +53,11 @@ The GPU edition makes the waterfall, the listening filter and the multi-channel 
 
 1. In the GPU window, each job has a drop-down: **Automatic (measured)**, **Processor** or **GPU**.
 2. **Balance** slides work toward the processor (left) or the card (right).
-3. **GPU memory cap** limits how much of the card's 12 GB this app holds, which leaves room for games.
+3. **GPU memory cap** limits how much of the card's memory this app holds, which leaves room for games.
 4. **Reset to automatic** puts everything back.
 5. **Measure again** re-times every job, which is useful after a driver update.
 
-**Coming in the next update:** a **Test every GPU part** button that tries the driver, every NVIDIA library and the card one at a time, and gives a pass/fail list to send.
+**Test every GPU part** tries the driver, every NVIDIA library and the card one at a time, and gives a pass/fail list to send.
 
 # 3. Listen
 
@@ -239,6 +241,19 @@ The **Decoders** section turns signals into text, pictures and readings. Each ta
 2. Tick **Only open networks** to hide the rest.
 3. Pick one and click **Find**, then walk toward it as the strength rises. It only finds networks and never connects.
 
+**Ham signals, pictures and beacons (new in version 2)**
+
+1. In the **Frequencies** panel, open **Amateur radio: HF** and double-click an FT8, RTTY or slow-scan TV entry. The right decoder turns on by itself. For weather charts use **Weather fax (shortwave charts)**; for VOR beacons, **Aircraft and aviation**.
+2. FT8 needs the PC's clock right within about a second: Windows **Settings > Time & language > Date & time > Sync now**.
+3. Pictures and charts build up line by line in the Decoders tab and are saved with your recordings.
+4. Shortwave needs a long wire antenna. **Tools > Antenna length calculator…** gives the length.
+
+**What remote is this? (new in version 2)**
+
+1. Open the sensors page and click **Remote frequency finder**, then start it.
+2. Wait a few seconds with nothing pressed, then hold the remote's button about a foot from the antenna.
+3. Click **Name this remote** to see its type. The app never shows or keeps the code.
+
 # 7. Trunking
 
 The **Trunking** section follows trunked radio systems the way a Bearcat scanner does. Encrypted calls are skipped and never decoded.
@@ -309,7 +324,36 @@ Writing firmware can't be undone, so the app always asks first. Close other radi
 6. For other radios (LimeSDR, bladeRF, Airspy, PlutoSDR, SDRplay), follow the steps shown in the tab, or click **Vendor's firmware page**.
 7. If a HackRF won't start after an update, its recovery (DFU) steps are at hackrf.readthedocs.io, under "Updating firmware".
 
-# 9. Looks, panels and fixes
+# 9. Transmit (new in version 2)
+
+You need an amateur radio license to send on the ham bands. Transmit is off every time the app opens.
+
+![The Transmit tab while practicing: the red sign shows here and at the bottom of the window](transmit.png)
+
+**Practice without sending anything**
+
+1. In the Controls panel, set **Device** to **Simulator (no hardware)**.
+2. Click **Transmit**, tick **Turn on transmit** and type your **Call sign**.
+3. Pick a **Signal**, fill in **Content** and press **Send**. The sign says PRACTICE, and nothing leaves the radio.
+
+**Send a ham signal**
+
+1. Connect a dummy load, or an antenna for the band with a filter. The HackRF also sends weaker copies on multiples of the frequency.
+2. Set **Device** to your HackRF One, then tick **Turn on transmit**.
+3. Pick the **Signal**: Morse code, Voice, Picture (slow-scan TV), FT8 message, Radioteletype (RTTY) or APRS status. For voice, press **Record**, talk, and stop.
+4. Check **Frequency** and **Mode**. The app refuses frequencies the US ham rules don't allow for that signal. It doesn't know your license class, so stay in your own part of the band.
+5. Leave **Power** at the lowest and raise it only if you need to. **Stop after** is the longest a transmission may take.
+6. Press **Send** and answer the question. A red sign shows while it sends.
+7. **Stop sending**, or a click on the red sign, ends it at once.
+
+**Send one press of your own remote**
+
+1. Record the remote with a Flipper Zero as **RAW** and copy the .sub file to the PC.
+2. Pick **My own remote (.sub file)** and choose the file. The app shows its type.
+3. Press **Send** and confirm that it's yours. It goes out once, at low power.
+4. Rolling codes (most cars and garage doors) are refused, and so are files with more than one code.
+
+# 10. Looks, panels and fixes
 
 **Change the look**
 
@@ -339,7 +383,6 @@ Writing firmware can't be undone, so the app always asks first. Close other radi
 | Red overload warning | Lower LNA and VGA, or untick RF amp |
 | GPU: not found | Update the NVIDIA driver (section 2), then send **Copy details** from the GPU window |
 | Settings feel wrong | **Tools > Restore default settings…** |
-| "Create desktop icon" error | Fixed in the next update. The Start menu entry still works |
 | Update won't download | Install by hand from the releases page (section 1) |
 
 For anything else, send a screenshot and a line about what you were doing.

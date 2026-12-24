@@ -348,7 +348,7 @@ class Framer:
 # Receiver
 # --------------------------------------------------------------------------
 class _Channel:
-    def __init__(self, rx: "FskTrunkReceiver", fs: float, cfg: dict, index: int):
+    def __init__(self, rx: FskTrunkReceiver, fs: float, cfg: dict, index: int):
         self.cfg = cfg
         self.index = index
         self.freq = float(cfg.get("freq", 0.0))

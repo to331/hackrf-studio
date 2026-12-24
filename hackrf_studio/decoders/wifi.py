@@ -25,7 +25,7 @@ first PSDU byte), and PSDUs over 1600 bytes are skipped. A burst that runs past
 the end of a block is kept and finished with the next block.
 
 The modulators (`modulate_dsss`, `modulate_ofdm`) only make test signals and the
-simulator's signals; the app never transmits.
+simulator's signals; the app never sends these.
 """
 from __future__ import annotations
 

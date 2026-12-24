@@ -128,7 +128,7 @@ class HeatLogger:
             json.dump({"type": "FeatureCollection", "features": feats}, f)
 
     @classmethod
-    def load_csv(cls, path: str, cell_m: float = 15.0) -> "HeatLogger":
+    def load_csv(cls, path: str, cell_m: float = 15.0) -> HeatLogger:
         """Read a file save_csv wrote, also after Excel re-saved it (ANSI code page, semicolons,
         decimal commas, its own date format). Rows that can't be read are skipped."""
         with open(path, "rb") as f:

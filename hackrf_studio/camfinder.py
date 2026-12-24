@@ -132,7 +132,7 @@ for _v, (_w, _s) in _RAW_OUIS.items():
 def load_oui_file(path: str) -> int:
     """Extra OUIs from a CSV/text file: 'AA:BB:CC,Vendor[,weight]' per line.  Returns how many."""
     n = 0
-    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
         for line in f:
             parts = [p.strip().strip('"') for p in line.replace(";", ",").replace("\t", ",").split(",")]
             if len(parts) < 2 or line.startswith("#"):
@@ -363,7 +363,7 @@ class CameraFinder:
         self.wifi_dwell_s = float(wifi_dwell_s)
         self.tunable = tunable
         self.acc = {k: SweepAccumulator(VIDEO_BANDS[k][1], VIDEO_BANDS[k][2], BIN_HZ) for k in self.bands}
-        self.passes = {k: 0 for k in self.bands}
+        self.passes = dict.fromkeys(self.bands, 0)
         self.wifi = WifiDeviceTracker()
         self._wifi_rx = None
         self.lock = threading.Lock()

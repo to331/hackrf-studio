@@ -37,7 +37,7 @@ class Lockout:
         return asdict(self)
 
     @classmethod
-    def from_json(cls, d: dict) -> "Lockout":
+    def from_json(cls, d: dict) -> Lockout:
         return cls(freq=float(d["freq"]),
                    width=max(MIN_WIDTH_HZ, float(d.get("width", DEFAULT_WIDTH_HZ))),
                    tag=str(d.get("tag", "") or ""),
@@ -104,7 +104,7 @@ def add(items: list[Lockout], hz: float, width: float, tag: str = "") -> Lockout
 
 def load(path: str) -> list[Lockout]:
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return []

@@ -1,6 +1,6 @@
 @echo off
-REM Starts HackRF Studio. Add  --sim  to start straight into the simulator.
-REM First argument --gpu: HackRF Studio GPU (the hackrf-studio-gpu environment; see setup_windows.bat --gpu).
+REM Starts HackRF Studio 2. Add  --sim  to start straight into the simulator.
+REM First argument --gpu: HackRF Studio 2 GPU (the hackrf-studio-gpu environment; see setup_windows.bat --gpu).
 setlocal
 cd /d "%~dp0"
 set "HRS_ENV=hackrf-studio"

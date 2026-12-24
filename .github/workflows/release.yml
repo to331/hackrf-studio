@@ -1,6 +1,6 @@
 # Builds the portable Windows app and attaches it to a GitHub Release.
 # Publish a release with a tag like v0.2.1 (matching hackrf_studio/__init__.py) to ship
-# an update; installed copies of HackRF Studio offer it under Help > Check for updates.
+# an update; installed copies of HackRF Studio 2 offer it under Help > Check for updates.
 # Run it by hand (workflow_dispatch) to just get a test build as an artifact.
 name: Windows release
 
@@ -85,23 +85,23 @@ jobs:
         run: |
           python -m pip install "pyinstaller>=6.10"
           pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/hackrf_studio.spec
-          cp "packaging/READ ME FIRST.txt" HackRF_Frequency_Database.xlsx "dist/HackRF Studio/"
+          cp "packaging/READ ME FIRST.txt" HackRF_Frequency_Database.xlsx "dist/HackRF Studio 2/"
 
       - name: Check the bundle
         run: |
-          rc=0; "dist/HackRF Studio/HackRF Studio.exe" --self-test "$PWD/self-test.txt" || rc=$?
+          rc=0; "dist/HackRF Studio 2/HackRF Studio 2.exe" --self-test "$PWD/self-test.txt" || rc=$?
           echo "exit code $rc"; cat self-test.txt.progress || true; cat self-test.txt || true
-          cat "$APPDATA/HackRF Studio/crash.log" 2>/dev/null || true
+          cat "$APPDATA/HackRF Studio/crash-2.log" 2>/dev/null || true
           exit $rc
 
       - name: Zip
         shell: pwsh
-        run: Compress-Archive -Path "dist/HackRF Studio" -DestinationPath HackRF-Studio-Windows.zip
+        run: Compress-Archive -Path "dist/HackRF Studio 2" -DestinationPath HackRF-Studio-2-Windows.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HackRF-Studio-Windows
-          path: HackRF-Studio-Windows.zip
+          name: HackRF-Studio-2-Windows
+          path: HackRF-Studio-2-Windows.zip
 
       - name: Attach to the release
         if: github.event_name == 'release'
@@ -109,11 +109,11 @@ jobs:
         with:
           tag_name: ${{ github.event.release.tag_name }}
           files: |
-            HackRF-Studio-Windows.zip
-            docs/guide/HackRF-Studio-Guide.pdf
+            HackRF-Studio-2-Windows.zip
+            docs/guide/HackRF-Studio-2-Guide.pdf
 
   # The GPU edition: the same app plus CuPy and the CUDA libraries, built as a separate
-  # "HackRF Studio GPU" that installs next to the standard one.
+  # "HackRF Studio 2 GPU" that installs next to the standard one.
   build-gpu:
     runs-on: windows-latest
     defaults:
@@ -152,29 +152,29 @@ jobs:
         run: |
           python -m pip install "pyinstaller>=6.10"
           pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/hackrf_studio.spec
-          cp "packaging/READ ME FIRST.txt" HackRF_Frequency_Database.xlsx "dist/HackRF Studio GPU/"
-          cp "packaging/READ ME FIRST - GPU.txt" "dist/HackRF Studio GPU/"
+          cp "packaging/READ ME FIRST.txt" HackRF_Frequency_Database.xlsx "dist/HackRF Studio 2 GPU/"
+          cp "packaging/READ ME FIRST - GPU.txt" "dist/HackRF Studio 2 GPU/"
 
       - name: Check the bundle
         run: |
-          rc=0; "dist/HackRF Studio GPU/HackRF Studio GPU.exe" --self-test "$PWD/self-test.txt" || rc=$?
+          rc=0; "dist/HackRF Studio 2 GPU/HackRF Studio 2 GPU.exe" --self-test "$PWD/self-test.txt" || rc=$?
           echo "exit code $rc"; cat self-test.txt.progress || true; cat self-test.txt || true
-          cat "$APPDATA/HackRF Studio/crash-gpu.log" 2>/dev/null || true
-          ls "dist/HackRF Studio GPU/_internal/cuda/bin" || true
-          du -sh "dist/HackRF Studio GPU"; exit $rc
+          cat "$APPDATA/HackRF Studio/crash-2-gpu.log" 2>/dev/null || true
+          ls "dist/HackRF Studio 2 GPU/_internal/cuda/bin" || true
+          du -sh "dist/HackRF Studio 2 GPU"; exit $rc
 
       - name: Zip
         shell: pwsh
-        run: Compress-Archive -Path "dist/HackRF Studio GPU" -DestinationPath HackRF-Studio-GPU-Windows.zip
+        run: Compress-Archive -Path "dist/HackRF Studio 2 GPU" -DestinationPath HackRF-Studio-2-GPU-Windows.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HackRF-Studio-GPU-Windows
-          path: HackRF-Studio-GPU-Windows.zip
+          name: HackRF-Studio-2-GPU-Windows
+          path: HackRF-Studio-2-GPU-Windows.zip
 
       - name: Attach to the release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.release.tag_name }}
-          files: HackRF-Studio-GPU-Windows.zip
+          files: HackRF-Studio-2-GPU-Windows.zip

@@ -1,4 +1,5 @@
-"""Which edition is running: the standard one, or the GPU edition that installs beside it.
+"""Which edition of HackRF Studio 2 is running: the standard one, or the GPU edition that
+installs beside it. Both install beside the original HackRF Studio (0.x, receive only) too.
 
 The GPU edition is the same app with NVIDIA CUDA (CuPy) bundled. It has its own
 folder, .exe name, shortcuts, settings and update download, so both can be
@@ -32,10 +33,12 @@ def _detect() -> str:
 EDITION = _detect()
 IS_GPU = EDITION == "gpu"
 
-APP_NAME = "HackRF Studio GPU" if IS_GPU else "HackRF Studio"
+APP_NAME = "HackRF Studio 2 GPU" if IS_GPU else "HackRF Studio 2"
 EXE_NAME = APP_NAME + ".exe"
-ASSET_NAME = "HackRF-Studio-GPU-Windows.zip" if IS_GPU else "HackRF-Studio-Windows.zip"
-SETTINGS_APP = "HackRFStudioGPU" if IS_GPU else "HackRFStudio"
+ASSET_NAME = "HackRF-Studio-2-GPU-Windows.zip" if IS_GPU else "HackRF-Studio-2-Windows.zip"
+SETTINGS_APP = "HackRFStudio2GPU" if IS_GPU else "HackRFStudio2"
+# whose settings a first run starts from: the first of these that has any
+SEED_APPS = ("HackRFStudio2", "HackRFStudioGPU", "HackRFStudio") if IS_GPU else ("HackRFStudio", "HackRFStudioGPU")
 
 # Settings: "shortcuts_asked" = the desktop-icon question was answered (never asked again),
 # "shortcuts_desktop" = the answer. "gpu_shortcuts_asked" is 0.9's name for the same thing.
@@ -45,13 +48,14 @@ SHORTCUT_KEYS = ("shortcuts_", "gpu_shortcuts_")
 
 
 def settings():
-    """QSettings for this edition. The GPU edition starts from a copy of the standard
-    edition's settings the first time it runs, so it opens set up the same way."""
+    """QSettings for this edition. The first time it runs it starts from a copy of the settings
+    of an edition that was already there (see SEED_APPS), so it opens set up the same way."""
     from PySide6 import QtCore
     s = QtCore.QSettings("HackRFStudio", SETTINGS_APP)
-    if IS_GPU and not s.value("edition_seeded", False, type=bool):
-        old = QtCore.QSettings("HackRFStudio", "HackRFStudio")
-        for k in old.allKeys():
+    if not s.value("edition_seeded", False, type=bool):
+        olds = (QtCore.QSettings("HackRFStudio", name) for name in SEED_APPS)
+        old = next((o for o in olds if o.allKeys()), None)
+        for k in old.allKeys() if old is not None else ():
             # each edition asks about its own desktop icon
             if k not in ("window_state", "geometry") and not k.startswith(SHORTCUT_KEYS):
                 s.setValue(k, old.value(k))
@@ -131,7 +135,7 @@ def shortcut_script(desktop: bool, start_menu: bool = True, exe: str | None = No
         f"$l.WorkingDirectory={_ps(t['workdir'])};"
         + (f"$l.IconLocation={_ps(t['icon'])};" if t["icon"] else "")
         + f"$l.WindowStyle={int(t['window'])};"
-        f"$l.Description={_ps(APP_NAME + ' (receive only)')};$l.Save();"
+        f"$l.Description={_ps(APP_NAME + ' (receives and transmits)')};$l.Save();"
         "Write-Output $p}"
     )
 
@@ -143,7 +147,7 @@ def _run_powershell(script: str, timeout: float = 30):
     import subprocess
     try:
         raw = script.encode("utf-16-le")
-    except LookupError:            # 0.11/0.12 bundles lacked the utf_16_le codec (Tony's PC, 2026-12-23)
+    except LookupError:            # 0.11/0.12 bundles lacked the utf_16_le codec
         raw = b"".join(min(ord(ch), 0xFFFD).to_bytes(2, "little") for ch in script)
     enc = base64.b64encode(raw).decode("ascii")
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",

@@ -226,7 +226,7 @@ class _LineReader(threading.Thread):
             while not self.stop_evt.is_set():
                 try:
                     chunk = s.recv(4096)
-                except socket.timeout:
+                except TimeoutError:
                     continue
                 if not chunk:
                     raise ConnectionError("the GPS server closed the connection")

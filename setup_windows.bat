@@ -2,14 +2,14 @@
 REM One-time setup: creates (or updates) the "hackrf-studio" conda environment,
 REM then offers a desktop icon (a Start menu entry is always added).
 REM Run this from the Miniforge Prompt, or double-click it after installing Miniforge.
-REM   setup_windows.bat --gpu   sets up HackRF Studio GPU instead (environment-gpu.yml).
+REM   setup_windows.bat --gpu   sets up HackRF Studio 2 GPU instead (environment-gpu.yml).
 setlocal
 cd /d "%~dp0"
 set "HRS_ENV=hackrf-studio"
 set "HRS_YML=environment.yml"
-set "HRS_NAME=HackRF Studio"
+set "HRS_NAME=HackRF Studio 2"
 set "HRS_ARG="
-if /i "%~1"=="--gpu" ( set "HRS_ENV=hackrf-studio-gpu" & set "HRS_YML=environment-gpu.yml" & set "HRS_NAME=HackRF Studio GPU" & set "HRS_ARG=--gpu" & set "HACKRF_STUDIO_EDITION=gpu" )
+if /i "%~1"=="--gpu" ( set "HRS_ENV=hackrf-studio-gpu" & set "HRS_YML=environment-gpu.yml" & set "HRS_NAME=HackRF Studio 2 GPU" & set "HRS_ARG=--gpu" & set "HACKRF_STUDIO_EDITION=gpu" )
 call :find_conda || goto :noconda
 call "%CONDA_BAT%" env list | findstr /b /c:"%HRS_ENV% " >nul
 if %errorlevel%==0 (

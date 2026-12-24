@@ -211,9 +211,9 @@ def test_edition_names():
     from hackrf_studio import edition, updater
     assert edition.EDITION in ("standard", "gpu")
     if edition.IS_GPU:
-        assert edition.ASSET_NAME == "HackRF-Studio-GPU-Windows.zip" and edition.EXE_NAME == "HackRF Studio GPU.exe"
+        assert edition.ASSET_NAME == "HackRF-Studio-2-GPU-Windows.zip" and edition.EXE_NAME == "HackRF Studio 2 GPU.exe"
     else:
-        assert edition.ASSET_NAME == "HackRF-Studio-Windows.zip" and edition.EXE_NAME == "HackRF Studio.exe"
+        assert edition.ASSET_NAME == "HackRF-Studio-2-Windows.zip" and edition.EXE_NAME == "HackRF Studio 2.exe"
     assert updater.ASSET_NAME == edition.ASSET_NAME
     import subprocess
     code = ("from hackrf_studio import edition as e; "
@@ -221,7 +221,7 @@ def test_edition_names():
     env = dict(os.environ, HACKRF_STUDIO_EDITION="gpu")
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).stdout.strip()
-    assert out == "HackRF Studio GPU|HackRF-Studio-GPU-Windows.zip|HackRFStudioGPU", out
+    assert out == "HackRF Studio 2 GPU|HackRF-Studio-2-GPU-Windows.zip|HackRFStudio2GPU", out
 
 
 if __name__ == "__main__":

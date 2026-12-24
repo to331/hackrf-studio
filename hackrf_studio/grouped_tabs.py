@@ -32,7 +32,7 @@ def group_for(label: str) -> str:
 class _BarProxy:
     """Stands in for tabBar(): a colour set on a page's tab also marks its section's tab."""
 
-    def __init__(self, owner: "GroupedTabs"):
+    def __init__(self, owner: GroupedTabs):
         self._o = owner
 
     def setTabTextColor(self, index: int, color: QtGui.QColor):

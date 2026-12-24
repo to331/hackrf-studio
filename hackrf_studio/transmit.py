@@ -344,7 +344,7 @@ class Transmission:
         self.error = ""
         self.thread = threading.Thread(target=self._run, daemon=True, name="transmit")
 
-    def start(self) -> "Transmission":
+    def start(self) -> Transmission:
         self.thread.start()
         return self
 

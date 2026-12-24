@@ -53,7 +53,7 @@ datas = [
 
 # ---- GPU edition (HACKRF_EDITION=gpu): CuPy + the CUDA libraries it needs ----------------
 GPU = os.environ.get("HACKRF_EDITION", "").lower() == "gpu"
-APP = "HackRF Studio GPU" if GPU else "HackRF Studio"
+APP = "HackRF Studio 2 GPU" if GPU else "HackRF Studio 2"
 gpu_hidden = []
 if GPU:
     import json

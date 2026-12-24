@@ -370,7 +370,7 @@ class _Channel:
         prev = np.concatenate(([self.prev], x[:-1]))
         self.prev = x[-1]
         f = self.post.process(np.clip(np.angle(x * np.conj(prev)).astype(np.float64), -1.2, 1.2))
-        pw = self.post_pw.process((x.real.astype(np.float64) ** 2 + x.imag.astype(np.float64) ** 2))
+        pw = self.post_pw.process(x.real.astype(np.float64) ** 2 + x.imag.astype(np.float64) ** 2)
         w = self.w
         g = np.concatenate((self.tail_f, f))
         p = np.concatenate((self.tail_p, pw))

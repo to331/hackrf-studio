@@ -519,7 +519,7 @@ class _WsClient:
     MAX_MESSAGE = 16 * 1024
     IDLE_TIMEOUT = 60.0
 
-    def __init__(self, server: "RemoteServer", sock: socket.socket, ip: str, token: str):
+    def __init__(self, server: RemoteServer, sock: socket.socket, ip: str, token: str):
         self.srv, self.sock, self.ip, self.token = server, sock, ip, token
         self.send_lock = threading.Lock()
         self.cond = threading.Condition()
@@ -617,7 +617,7 @@ class _WsClient:
                 raise _WsClosed()
             try:
                 chunk = self.sock.recv(n - len(buf))
-            except socket.timeout:
+            except TimeoutError:
                 if time.monotonic() - self.last_rx > self.IDLE_TIMEOUT:
                     raise _WsClosed()
                 continue
@@ -738,7 +738,7 @@ class _HttpServer(http.server.ThreadingHTTPServer):
     request_queue_size = 16
     MAX_HTTP = 32
 
-    def __init__(self, addr, handler, remote: "RemoteServer", family=socket.AF_INET):
+    def __init__(self, addr, handler, remote: RemoteServer, family=socket.AF_INET):
         self.address_family = family
         self.remote = remote
         self._slots = threading.BoundedSemaphore(self.MAX_HTTP)
@@ -779,7 +779,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     @property
-    def remote(self) -> "RemoteServer":
+    def remote(self) -> RemoteServer:
         return self.server.remote
 
     # ---- helpers

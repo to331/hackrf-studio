@@ -70,11 +70,6 @@ def num_slots(bw: float, region: str = "US") -> int:
     return int((end - start) // (spacing + bw / 1e6))
 
 
-def preset_slot(name: str, region: str = "US", channel_name: str | None = None) -> int:
-    p = PRESETS[name]
-    return djb2(channel_name or p["display"]) % num_slots(p["bw"], region)
-
-
 def preset_frequency(name: str, region: str = "US", channel_name: str | None = None,
                      slot: int | None = None) -> float:
     """Centre frequency (Hz) a preset uses: the slot is the djb2 hash of the primary
@@ -802,12 +797,6 @@ def encode_device_telemetry(battery: int, voltage: float, channel_util: float, a
     dm = pb_encode([(1, "varint", battery), (2, "float", voltage), (3, "float", channel_util),
                     (4, "float", air_util_tx), (5, "varint", uptime)])
     return pb_encode([(1, "fixed32", t), (2, "bytes", dm)])
-
-
-def encode_environment_telemetry(temperature: float, humidity: float, pressure: float,
-                                 t: int | None = None) -> bytes:
-    em = pb_encode([(1, "float", temperature), (2, "float", humidity), (3, "float", pressure)])
-    return pb_encode([(1, "fixed32", t), (3, "bytes", em)])
 
 
 def build_packet(sender: int, dest: int, packet_id: int, portnum: int, payload: bytes,

@@ -162,8 +162,8 @@ def test_shortcut_to_another_copy():
     out = "\r\n".join(" ".join(base64.b64encode(t.encode()).decode() for t in ln) for ln in links) + "\r\n"
     found = edition.shortcuts_elsewhere(edition.parse_shortcuts(out), exe)
     assert found == [edition.Shortcut("C:\\D\\a.lnk", old)]      # same copy and unreadable: left alone
-    s = edition.repoint_script(["C:\\D\\Tony's.lnk"], exe)
-    assert "'C:\\D\\Tony''s.lnk'" in s and f"$l.TargetPath='{exe}'" in s
+    s = edition.repoint_script(["C:\\D\\Tom's.lnk"], exe)
+    assert "'C:\\D\\Tom''s.lnk'" in s and f"$l.TargetPath='{exe}'" in s
     st = FakeSettings()
     assert not edition.was_declined(st, found)
     edition.decline(st, found)
@@ -208,7 +208,7 @@ def test_shortcut_scripts_on_windows():
 def test_app_reports_and_retries():
     from PySide6 import QtWidgets
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
-    from hackrf_studio import app as A
+    from hackrf_studio import app as A, app_updates
     with Patch() as p:
         os.environ["HACKRF_STUDIO_NO_SHORTCUTS"] = "1"
         p.set(A.edition, "settings", FakeSettingsForWindow)
@@ -223,7 +223,7 @@ def test_app_reports_and_retries():
             w.check_updates = lambda quiet: None
             p.set(A.QtGui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
             p.set(updater, "is_frozen", lambda: True)
-            p.set(A, "os", FakeWindowsOs())
+            p.set(app_updates, "os", FakeWindowsOs())
             now = updater.__version__
 
             p.finished(1, now)
@@ -280,7 +280,7 @@ def test_app_reports_and_retries():
 
 
 class FakeWindowsOs:
-    """The os module, saying it's Windows, for app.py only."""
+    """The os module, saying it's Windows, for app_updates.py only."""
     name = "nt"
 
     def __getattr__(self, k):

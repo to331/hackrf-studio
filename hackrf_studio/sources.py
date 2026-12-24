@@ -383,7 +383,7 @@ def inspect_file(path: str) -> FileInfo | None:
     base, ext = os.path.splitext(path)
     meta = base + ".sigmf-meta"
     if ext in (".sigmf-meta", ".sigmf-data") and os.path.exists(meta):
-        with open(meta, "r", encoding="utf-8") as f:
+        with open(meta, encoding="utf-8") as f:
             m = json.load(f)
         g = m.get("global", {})
         dt = str(g.get("core:datatype", "cf32_le"))

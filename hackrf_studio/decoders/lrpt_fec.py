@@ -509,14 +509,6 @@ class Deinterleaver:
         self.mem[pos] = np.clip(np.rint(s * self.SCALE), -127, 127).astype(np.int8)
         self.n_hi = max(self.n_hi, n0 + s.size)
 
-    def erase(self, n0: int, n1: int) -> None:
-        """Mark data indices [n0, n1) as erased (soft 0)."""
-        if n1 <= n0:
-            return
-        n = np.arange(n0, n1, dtype=np.int64)
-        self.mem[(n - (n % INTER_BRANCHES) * INTER_D) % self.SIZE] = 0
-        self.n_hi = max(self.n_hi, n1)
-
     def ready(self) -> int:
         if self.n_start is None:
             return 0

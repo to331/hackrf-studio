@@ -91,7 +91,7 @@ def open_recording(path: str, fs: float | None = None, center: float | None = No
     base, ext = os.path.splitext(path)
     meta_path = base + ".sigmf-meta"
     if ext.lower() in (".sigmf-meta", ".sigmf-data") and os.path.exists(meta_path):
-        with open(meta_path, "r", encoding="utf-8-sig") as f:
+        with open(meta_path, encoding="utf-8-sig") as f:
             m = json.load(f)
         g = m.get("global", {})
         cap = (m.get("captures") or [{}])[0]

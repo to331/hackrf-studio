@@ -931,5 +931,5 @@ class SensorTracker:
             self.devices.clear()
             self.log.clear()
             self.unknown.clear()
-            self.counts = {k: 0 for k in self.counts}
+            self.counts = dict.fromkeys(self.counts, 0)
             self.version += 1

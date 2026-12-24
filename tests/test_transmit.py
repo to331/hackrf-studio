@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import test_flipper as F  # noqa: E402
 from hackrf_studio import transmit as T  # noqa: E402
-from hackrf_studio.decoders import ism, remotes, sstv  # noqa: E402
+from hackrf_studio.decoders import ism, sstv  # noqa: E402
 from hackrf_studio.decoders.hub import DecoderHub  # noqa: E402
 from hackrf_studio.dsp import Demodulator  # noqa: E402
 

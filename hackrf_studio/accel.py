@@ -287,10 +287,6 @@ def to_host(a) -> np.ndarray:
     return a.get()
 
 
-def is_device(a) -> bool:
-    return _xp is not None and _xp is not np and isinstance(a, _xp.ndarray)
-
-
 def sync() -> None:
     x = _xp
     if x is not None and x is not np:

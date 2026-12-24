@@ -159,7 +159,7 @@ lines = [
     ("Satellite frequencies (Meteor-M, ISS, ham satellites) change over time; check before relying on them.", False),
     ("NOAA-15/18/19 (APT pictures) were shut down in 2025. NWS proposed ending HF weather fax in late 2026.", False),
     ("HackRF covers 1 MHz to 6 GHz; below ~10 MHz it needs a long-wire antenna and is weak.", False),
-    ("Receive only. In the US, don't share or act on private communications you overhear.", False),
+    ("A list for listening. In the US, don't share or act on private communications you overhear.", False),
 ]
 for text, bold in lines:
     ab.append([text])

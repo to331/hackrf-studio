@@ -172,10 +172,6 @@ class Channel(_Rec):
     delay_s: float = 2.0           # conventional: how long to stay after the signal stops
     id: str = field(default_factory=new_id)
 
-    @property
-    def is_conventional(self) -> bool:
-        return not self.tgid and self.freq > 0
-
     def _fix(self):
         self.tgid = norm_tgid(self.tgid)
         try:
@@ -388,7 +384,7 @@ class ScanDatabase:
                 "ready_lists": self.ready_lists}
 
     @classmethod
-    def from_dict(cls, d: dict) -> "ScanDatabase":
+    def from_dict(cls, d: dict) -> ScanDatabase:
         db = cls()
         if not isinstance(d, dict):
             return db
@@ -430,11 +426,11 @@ class ScanDatabase:
         return path
 
     @classmethod
-    def load(cls, path: str | None = None) -> "ScanDatabase":
+    def load(cls, path: str | None = None) -> ScanDatabase:
         """Reads the file; a missing or unreadable file gives an empty database (bound to that path)."""
         path = path or default_path()
         try:
-            with open(path, "r", encoding="utf-8") as fh:
+            with open(path if os.path.exists(path) else older_path(path), encoding="utf-8") as fh:
                 db = cls.from_dict(json.load(fh))
         except (OSError, ValueError, TypeError):
             db = cls()
@@ -480,7 +476,7 @@ class ScanDatabase:
             self.cc_lock = None
         return True
 
-    def locked_view(self) -> "ScanDatabase":
+    def locked_view(self) -> ScanDatabase:
         """A database holding only the locked control channel, for the scan engine.  When a system in
         the favorites has that control channel, its departments and lockouts are the same objects, so
         talkgroup names show and edits made while scanning are kept; its lockout flags and location
@@ -547,12 +543,6 @@ class ScanDatabase:
             parent.channels.remove(obj)
         return True
 
-    def system_by_id(self, sys_id: str) -> System | None:
-        for _fl, s in self.all_systems():
-            if s.id == sys_id:
-                return s
-        return None
-
     def services_in_use(self) -> list[str]:
         tags = set()
         for _fl, s in self.all_systems():
@@ -612,6 +602,18 @@ def default_path() -> str:
     if not d:
         d = os.path.join(os.path.expanduser("~"), ".hackrf-studio")
     return os.path.join(d, "scanner_db.json")
+
+
+def older_path(path: str) -> str:
+    """The file a first run starts from: the other editions' and the original HackRF Studio's
+    favorites, in the folders beside this one. It is only read; saving goes to `path`."""
+    folder, name = os.path.split(path)
+    if os.path.basename(folder).startswith("HackRF Studio"):
+        for app in ("HackRF Studio 2", "HackRF Studio 2 GPU", "HackRF Studio GPU", "HackRF Studio"):
+            p = os.path.join(os.path.dirname(folder), app, name)
+            if os.path.exists(p):
+                return p
+    return path
 
 
 # --------------------------------------------------------------------------

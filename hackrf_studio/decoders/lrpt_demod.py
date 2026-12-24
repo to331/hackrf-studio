@@ -315,9 +315,6 @@ class PskDemod:
     def freq_hz(self) -> float:
         return self.f * self.fs_d
 
-    def _osc(self, n: int, f: float, ph: float) -> np.ndarray:
-        return np.exp(-1j * (ph + 2 * math.pi * f * np.arange(n))).astype(np.complex64)
-
     def _sums(self, z: np.ndarray, n0: int):
         """Sub-block sums for z (starting at absolute n0, a multiple of Lb)."""
         Lb = self.Lb

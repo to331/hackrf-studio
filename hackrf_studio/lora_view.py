@@ -374,10 +374,6 @@ class LoraView(QtWidgets.QWidget):
         self._update_counts()
 
     # ---- refresh --------------------------------------------------------------------------
-    def set_stats(self, stats: dict | None):
-        """Optional: LoraReceiver.stats() for the counters."""
-        self._stats = stats
-
     def refresh(self, stats: dict | None = None):
         """Called by the app about twice a second."""
         if stats is not None:

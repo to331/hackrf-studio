@@ -229,9 +229,6 @@ class Calibration:
     def has_pressure(self) -> bool:
         return self.have[0x21] and self.bytes[0x21F] == ord("P")
 
-    def burst_kill_enabled(self) -> bool | None:
-        return bool(self.bytes[0x2B]) if self.have[0x02] else None
-
     def kill_countdown(self) -> int | None:
         """Seconds until the burst/kill timer fires (subframe 0x32), None when inactive or unknown."""
         if not self.have[0x32]:

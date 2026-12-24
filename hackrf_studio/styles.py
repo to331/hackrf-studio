@@ -68,7 +68,7 @@ STYLES = [
           controls="left", freqs="right", tabs="west", readout_pt=12, font="Bahnschrift Condensed"),
 ]
 BY_KEY = {s.key: s for s in STYLES}
-DEFAULT = "professional"   # the app always starts in this style (Tony, 2026-12-23)
+DEFAULT = "professional"   # the app always starts in this style
 
 
 def get(key: str | None) -> Style:

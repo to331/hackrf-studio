@@ -61,15 +61,15 @@ def _documents() -> str:
 def user_file() -> str:
     d = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.AppDataLocation)
     from . import edition
-    if edition.IS_GPU and os.path.basename(d) == edition.APP_NAME:
-        d = os.path.join(os.path.dirname(d), "HackRF Studio")     # the list is shared by both editions
+    if os.path.basename(d) == edition.APP_NAME:
+        d = os.path.join(os.path.dirname(d), "HackRF Studio")     # all editions share the list, 0.x too
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, "my_frequencies.json")
 
 
 def load_user() -> list[Preset]:
     try:
-        with open(user_file(), "r", encoding="utf-8") as f:
+        with open(user_file(), encoding="utf-8") as f:
             return [Preset.from_json(d, user=True) for d in json.load(f)]
     except (OSError, ValueError, TypeError):
         return []

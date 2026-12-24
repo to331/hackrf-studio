@@ -1,4 +1,4 @@
-"""Entry point for the standalone (PyInstaller) build of HackRF Studio."""
+"""Entry point for the standalone (PyInstaller) build of HackRF Studio 2."""
 import os
 import sys
 import traceback
@@ -60,14 +60,14 @@ def _report_crash():
     try:
         d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "HackRF Studio")
         os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "crash-gpu.log" if _is_gpu_edition() else "crash.log"), "w",
+        with open(os.path.join(d, "crash-2-gpu.log" if _is_gpu_edition() else "crash-2.log"), "w",
                   encoding="utf-8") as f:
             f.write(text)
     except OSError:
         pass
     if os.name == "nt":
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text[-1500:] + advice, "HackRF Studio failed to start", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, text[-1500:] + advice, "HackRF Studio 2 failed to start", 0x10)
     elif sys.stderr is not None:
         sys.stderr.write(text)
 

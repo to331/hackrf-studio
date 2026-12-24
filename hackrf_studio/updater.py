@@ -1,7 +1,7 @@
 """Self-update from GitHub Releases.
 
-Each release on https://github.com/to331/hackrf-studio carries a
-HackRF-Studio-Windows.zip built by GitHub Actions. The standalone .exe build
+Each release on https://github.com/tonydevbuilds/hackrf-studio-2 carries a
+HackRF-Studio-2-Windows.zip built by GitHub Actions. The standalone .exe build
 downloads it, unpacks it next to itself and restarts. A source install (run
 with run_windows.bat) just gets a link to the release page.
 
@@ -24,10 +24,10 @@ from dataclasses import dataclass
 from . import __version__
 from .edition import ASSET_NAME, EDITION, EXE_NAME
 
-REPO = "to331/hackrf-studio"
+REPO = "tonydevbuilds/hackrf-studio-2"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
-USER_AGENT = f"HackRFStudio/{__version__} (+https://github.com/{REPO})"
+USER_AGENT = f"HackRFStudio2/{__version__} (+https://github.com/{REPO})"
 
 
 @dataclass
@@ -106,9 +106,9 @@ def prepare_update(zip_path: str) -> str:
 # Did the last update work?
 # --------------------------------------------------------------------------
 def _state_path(name: str) -> str:
-    """A file in %APPDATA%\\HackRF Studio; each edition has its own."""
+    """A file in %APPDATA%\\HackRF Studio; each edition has its own, apart from 0.x."""
     base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "HackRF Studio", f"{name}-{EDITION}")
+    return os.path.join(base, "HackRF Studio", f"{name}-2-{EDITION}")
 
 
 def _pending_path() -> str:

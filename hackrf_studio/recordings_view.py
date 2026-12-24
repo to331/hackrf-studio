@@ -181,7 +181,7 @@ def _iso_to_epoch(s) -> float | None:
 
 def read_sigmf_meta(path: str) -> dict | None:
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             m = json.load(f)
         return m if isinstance(m, dict) else None
     except (OSError, ValueError):
@@ -752,7 +752,7 @@ class RecordingsView(QtWidgets.QWidget):
     @staticmethod
     def _head(path: str, nbytes: int = 3000, nlines: int = 40) -> str:
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read(nbytes)
         except OSError:
             return ""

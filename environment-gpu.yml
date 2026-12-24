@@ -1,4 +1,4 @@
-# conda environment for HackRF Studio GPU (NVIDIA CUDA through CuPy)
+# conda environment for HackRF Studio 2 GPU (NVIDIA CUDA through CuPy)
 #   conda env create -f environment-gpu.yml
 # Same as environment.yml plus CuPy and the CUDA 12 libraries it uses (cuFFT, NVRTC, runtime).
 name: hackrf-studio-gpu

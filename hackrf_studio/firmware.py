@@ -1,4 +1,4 @@
-"""Firmware updates for the radios HackRF Studio supports (Tony asked: "all the SDRs").
+"""Firmware updates for the radios HackRF Studio supports.
 
 Each radio gets one plan: how to read its firmware version, where new firmware comes from, and how
 it is written. Only the vendors' own tools and files are used:
@@ -273,10 +273,3 @@ def version_command(driver: str) -> list[str] | None:
     name, args = cmds[driver]
     tool = find_tool(name)
     return [tool, *args] if tool else None
-
-
-def version_lines(text: str) -> str:
-    """The lines of a tool's output that mention a version or the board (to show in the tab)."""
-    keep = [ln.strip() for ln in text.splitlines()
-            if re.search(r"version|firmware|board|serial|gateware|fpga|part", ln, re.I)]
-    return "\n".join(keep[:12]) or text.strip()[:600]

@@ -428,7 +428,7 @@ cat("Vehicles", [
     [433.92, "FOB", "Key fob presses 433.92 MHz", "Shows only that a fob was pressed"],
     [915.75, "TOLL", "Toll tag readers (E-ZPass, I-PASS) 915 MHz", "Activity only, never tag IDs"],
     [457.9375, "EOT", "Train End-of-Train device (at crossings)", ""],
-], "Cars and roads. Receive-only: the app never keeps fob codes or toll tag IDs.")
+], "Cars and roads. For listening: the app never keeps fob codes or toll tag IDs.")
 
 # ---------------------------------------------------------------------------
 cat("Sensors", [

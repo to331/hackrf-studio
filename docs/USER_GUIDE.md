@@ -1,8 +1,10 @@
-# HackRF Studio user guide
+# HackRF Studio 2 user guide
+
+*For version 2.x, which receives and transmits. The original [HackRF Studio 0.x](https://github.com/tonydevbuilds/hackrf-studio) only receives and has its own guide.*
 
 [← Back to the README](../README.md)
 
-Contents: [Using each tab](#using-each-tab) · [Tips and limits](#tips-and-limits) · [Troubleshooting](TROUBLESHOOTING.md)
+Contents: [Using each tab](#using-each-tab) · [Transmit](#transmit) · [Tips and limits](#tips-and-limits) · [Troubleshooting](TROUBLESHOOTING.md)
 
 ## Using each tab
 
@@ -22,6 +24,10 @@ Contents: [Using each tab](#using-each-tab) · [Tips and limits](#tips-and-limit
 **APRS**: double-click *Amateur radio: VHF/UHF → APRS (North America)* (144.390 MHz). Packets show in the Decoders tab and stations with a position go on the map.
 
 **Decoders tab**: with *Pick automatically* on, wideband FM runs RDS, narrowband FM runs tone codes (CTCSS/DCS) and DTMF, CW runs Morse, and list entries add their own (APRS, SAME on the NOAA weather channels, Morse on VOR beacons). Tick boxes to add more. Everything decoded is logged with a time stamp; *Save log…* writes it to a text file. A SAME weather alert turns the tab red.
+
+**FT8, RTTY, slow-scan TV, weather fax and VOR** (Decoders tab): pick an entry in the frequency list (groups *Amateur radio: HF* and *Weather fax (shortwave charts)*, or a VOR under *Aircraft and aviation*) and the right decoder turns on; or tick it yourself. FT8 needs USB and a PC clock that is right within about a second. Pictures build up line by line in the tab and are saved to the recordings folder. VOR shows the bearing from the beacon to you. The US weather service has proposed ending its shortwave weather fax broadcasts, so those stations may go quiet.
+
+**Remote finder and .sub files**: open *Remote frequency finder* (with the Sensors tab) and hold a remote's button about a foot from the antenna: it shows the frequency, and *Name this remote* listens there and says what type it is (never its code). *Open* on a Flipper `.sub` file in the Recordings tab shows what is in it. **Tools > Antenna length calculator** gives the length for any frequency.
 
 **Auto tune and lockouts** (Tuning panel): **◎ Snap to signal** (S) moves onto the exact centre of the signal nearest the tuned frequency; **⚡ Jump to strongest** (J) jumps to the strongest signal on screen, and pressing it again within a few seconds walks on to the next strongest. **🔒 Lock out** (L) adds the tuned frequency to the lockout list, with the current bandwidth as its width and a tag taken from the frequency list (or from the last *Identify* result), which you can change before saving. Snap and Jump never land on a locked-out frequency. **Lockouts (N)…** opens the list: edit the tag, frequency or width, untick an entry to keep it without using it, *Tune to it*, or *Remove*. The list is saved in `lockouts.json` next to `my_frequencies.json` and is shared by the standard and GPU editions.
 
@@ -93,6 +99,22 @@ The same list is in `HackRF_Frequency_Database.xlsx` for browsing and filtering 
 - *Open recording…* plays a capture back in real time. You can click-tune within it, change mode, or start the ADS-B receiver if it was recorded at 1090 MHz (2/4/8 Msps). Raw `hackrf_transfer` files: pick format *ci8* and enter the rate and frequency you used.
 
 **Keyboard**: Space = start/stop, Ctrl+R = reset the radio, M = mute, S = snap to signal, J = jump to strongest, L = lock out, Ctrl+O = open recording, arrow keys/mouse wheel on the frequency box step by the chosen step.
+
+## Transmit
+
+The **📤 Transmit** tab sends ham signals, or one press of your own fixed-code remote. It is off every time the app opens. You need a ham license for the ham bands.
+
+1. **Practice first.** Pick *Simulator (no hardware)* under *Device*: everything works, the sign says PRACTICE and nothing is sent.
+2. For real, pick the HackRF One under *Device* and connect a **dummy load** or an antenna for the band (with a filter: the HackRF also sends weaker copies on multiples of the frequency).
+3. Tick **Turn on transmit** and type your **call sign**. It goes out with every ham transmission.
+4. Pick the **Signal**: Morse code, Voice (press *Record*, talk, then send), Picture (slow-scan TV), FT8 message, RTTY, APRS status, or *My own remote*.
+5. Check the **Frequency** and **Mode**. The app refuses a frequency where the US ham rules don't allow that kind of signal. It doesn't know your license class, so stay inside your own part of the band.
+6. Leave **Power** at the lowest and raise it only as needed. **Stop after** is the longest a transmission may take.
+7. Press **Send**. The first time in a session the app asks; for a remote it asks every time. Receiving stops while it sends, a red sign shows in the tab and at the bottom of the window, and **■ Stop sending** (or a click on the red sign) ends it at once.
+
+**Your own remote**: choose a RAW `.sub` file you recorded from it with a Flipper Zero. The app works out the type, and sends one press at low power. Files with a rolling code (most cars and garage doors), more than one code, or no complete press are refused. Only use it on things that are yours.
+
+FT8 messages wait for the next 15-second mark, so the PC's clock must be right (Windows Settings > Time & language > *Sync now*).
 
 ## Tips and limits
 - **CPU**: 8–10 Msps is the sweet spot. At 16–20 Msps the spectrum is fine but audio may stutter on slower PCs.

@@ -139,11 +139,6 @@ def _contrast(a, b) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def _is_light(colour) -> bool:
-    import pyqtgraph as pg
-    return _luminance(pg.mkColor(colour)) > 0.5
-
-
 def apply_plot(plot_widget, skin: Skin, grid: bool | None = None) -> None:
     """Background, axes, grid and legend text of any pg.PlotWidget.
 

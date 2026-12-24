@@ -328,6 +328,33 @@ def test_load_meter_widget():
     app.processEvents()
 
 
+def test_first_run_starts_from_the_older_app():
+    """Studio 2 copies the settings and scanner favorites of 0.x, and leaves both as they were."""
+    import subprocess
+    from hackrf_studio import scanlib
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as tmp:
+        code = ("from PySide6 import QtCore as C; "
+                "o=C.QSettings('HackRFStudio','HackRFStudio'); o.setValue('volume',33); o.setValue('geometry','x'); "
+                "o.setValue('shortcuts_asked',True); o.sync(); "
+                "from hackrf_studio import edition; s=edition.settings(); "
+                "print(s.fileName()!=o.fileName(), s.value('volume'), s.value('geometry'), s.value('shortcuts_asked')); "
+                "s.setValue('volume',5); print(edition.settings().value('volume'), o.value('volume'))")
+        if sys.platform.startswith("linux"):    # elsewhere this would write to the user's real settings
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=root,
+                               env=dict(os.environ, XDG_CONFIG_HOME=tmp, HOME=tmp))
+            assert r.stdout.split("\n")[:2] == ["True 33 None None", "5 33"], r.stdout + r.stderr
+        old, mine = (os.path.join(tmp, a, "scanner_db.json") for a in ("HackRF Studio", "HackRF Studio 2"))
+        db = scanlib.ScanDatabase()
+        db.ready_lists = 7
+        db.save(old)
+        d2 = scanlib.ScanDatabase.load(mine)
+        assert d2.ready_lists == 7 and d2.path == mine and not os.path.exists(mine)
+        d2.ready_lists = 8
+        d2.save()
+        assert scanlib.ScanDatabase.load(mine).ready_lists == 8 and scanlib.ScanDatabase.load(old).ready_lists == 7
+
+
 if __name__ == "__main__":
     t0 = time.time()
     names = [k for k in sorted(globals()) if k.startswith("test_")]

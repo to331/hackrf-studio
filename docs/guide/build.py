@@ -1,7 +1,7 @@
 import re, shutil, markdown, sys
 
 src = open("/tmp/bookbuild/guide.md", encoding="utf-8").read()
-for n in ("spectrum", "fpv", "decoders", "tscan", "firmware", "gpu_ok"):
+for n in ("spectrum", "fpv", "decoders", "tscan", "firmware", "gpu_ok", "transmit"):
     try:
         shutil.copy(f"/tmp/book/{n}.png", f"/tmp/bookbuild/{n}.png")
     except FileNotFoundError:
@@ -38,9 +38,9 @@ figure img { width: 100%; border: 1px solid #9aa7b2; border-radius: 4px; }
 figcaption { font-size: 9pt; color: #5b6772; margin-top: 4px; font-style: italic; }
 """
 html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head><body>
-<div class="cover"><div class="kick">RECEIVE-ONLY SDR</div><h1>HackRF Studio</h1>
+<div class="cover"><div class="kick">RECEIVE AND TRANSMIT SDR</div><h1>HackRF Studio 2</h1>
 <div class="sub">Step-by-step guide</div><div class="bar"></div>
-<div class="ver">Version 0.12.1 &nbsp;·&nbsp; December 2026<br>HackRF One &nbsp;·&nbsp; Windows &nbsp;·&nbsp; standard and GPU editions</div></div>
+<div class="ver">Version 2.0.0 &nbsp;·&nbsp; December 2026<br>HackRF One &nbsp;·&nbsp; Windows &nbsp;·&nbsp; standard and GPU editions</div></div>
 <div class="toc"><h2>Contents</h2><ol>{toc}</ol></div>
 {body}</body></html>"""
 open("/tmp/bookbuild/guide.html", "w", encoding="utf-8").write(html)

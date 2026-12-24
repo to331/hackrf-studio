@@ -1,4 +1,4 @@
-# conda environment for HackRF Studio (Windows, macOS or Linux)
+# conda environment for HackRF Studio 2 (Windows, macOS or Linux)
 #   conda env create -f environment.yml
 name: hackrf-studio
 channels:

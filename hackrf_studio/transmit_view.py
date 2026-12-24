@@ -24,7 +24,7 @@ KINDS = [
     ("Picture (slow-scan TV)", 145.500, ["FM", "USB", "LSB"], ""),
     ("FT8 message", 14.074, ["USB"], "CQ {call} FN42"),
     ("Radioteletype (RTTY)", 14.085, ["LSB"], "CQ CQ CQ"),
-    ("APRS status", 144.390, ["FM"], "Hello from HackRF Studio"),
+    ("APRS status", 144.390, ["FM"], "Hello from HackRF Studio 2"),
     ("My own remote (.sub file)", 433.920, ["On/off (AM)"], ""),
 ]
 

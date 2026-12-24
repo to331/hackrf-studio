@@ -941,16 +941,6 @@ class P25VoiceReceiver:
         self.gap()
         wait()
 
-    def end_call(self) -> None:
-        """Ends the current call now (e.g. the control channel says it's over); runs on the
-        worker after the IQ already queued."""
-        if self._thread is None:
-            self._end_call("ended")
-            return
-        with self._lock:
-            self._q.append("end")
-            self._cv.notify()
-
     def stats(self) -> dict:
         ch = self.chan
         cpu = self._cpu + self._cpu_q + ch.cpu

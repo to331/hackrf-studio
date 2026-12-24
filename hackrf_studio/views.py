@@ -235,10 +235,6 @@ class SpectrumView(QtWidgets.QWidget):
         lo, hi = (self.center - self.rate / 2) / 1e6, (self.center + self.rate / 2) / 1e6
         self.spec.setXRange(lo, hi, padding=0)
 
-    def zoomed(self) -> bool:
-        lo, hi = self.spec.getPlotItem().vb.viewRange()[0]
-        return (hi - lo) < 0.98 * self.rate / 1e6
-
     def _place_image(self):
         lo = (self.center - self.rate / 2) / 1e6
         width = self.rate / 1e6
@@ -266,11 +262,6 @@ class SpectrumView(QtWidgets.QWidget):
         self.scopes.set_levels(lo, hi)
         if self.wf is not None:
             self.img.setLevels(self.wf_levels)
-
-    def set_history(self, rows: int):
-        self.history = rows
-        self.wf = None
-        self.set_band(self.center, self.rate)
 
     def reset_peak(self):
         self.traces.reset(peak=True, minimum=True, long=False)

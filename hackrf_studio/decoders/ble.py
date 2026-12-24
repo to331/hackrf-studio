@@ -28,7 +28,7 @@ Receiver chain, per call of ``process``:
 Each channel keeps a tail of samples so packets straddling blocks are decoded.
 
 The modulator (``modulate_adv``) exists only for the self-tests and the app's
-simulator: the app never transmits.
+simulator: the app never sends these.
 """
 from __future__ import annotations
 
@@ -213,7 +213,7 @@ def _gfsk(bits, fs: float, mod_index: float = MOD_INDEX, bt: float = BT,
 def modulate_adv(adv_addr: str, adv_data: bytes, channel: int, fs: float,
                  pdu_type: int = ADV_NONCONN_IND, tx_add: int = 1) -> np.ndarray:
     """One advertising packet as complex64 baseband at 0 Hz (|x| = 1), with 5 us of
-    silence before and after. For self-tests and the simulator; the app never transmits."""
+    silence before and after. For self-tests and the simulator; the app never sends these."""
     pdu = build_adv_pdu(adv_addr, adv_data, pdu_type, tx_add)
     return _gfsk(adv_packet_bits(pdu, channel), fs)
 

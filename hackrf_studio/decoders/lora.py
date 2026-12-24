@@ -353,13 +353,6 @@ def lora_modulate(payload: bytes, fs: float, sf: int, bw: float, cr: int = 1, sy
                             lead_s, tail_s, amplitude, phase, snr_db, rng)
 
 
-def airtime_s(length: int, sf: int, bw: float, cr: int = 1, preamble_len: int = 16, crc: bool = True,
-              ldro=None) -> float:
-    if ldro is None:
-        ldro = use_ldro(sf, bw)
-    return (preamble_len + 4.25 + symbol_count(length, sf, cr, crc, bool(ldro))) * (1 << sf) / bw
-
-
 def plan_tuning(channels: list[dict], rates=(2e6, 4e6, 8e6, 10e6, 12.5e6, 16e6, 20e6),
                 dc_guard: float = 150e3, edge: float = 0.4) -> tuple[float, float, list[dict]]:
     """Pick a centre frequency and the lowest sample rate that hold every channel

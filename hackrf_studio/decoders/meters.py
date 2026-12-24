@@ -967,7 +967,7 @@ class MeterTracker:
         with self.lock:
             self.meters.clear()
             self.log.clear()
-            self.counts = {k: 0 for k in self.counts}
+            self.counts = dict.fromkeys(self.counts, 0)
             self.other_last = None
             self.other_by_mhz.clear()
             self.version += 1

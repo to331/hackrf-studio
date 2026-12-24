@@ -1,7 +1,7 @@
 """Test transmissions for the ISM sensor receiver: valid messages of the protocols in
 ism_proto, built bit for bit (checksums included) with the timings rtl_433
 documents for each device, as pulse lists for ism.ism_modulate.  Used by the
-self-tests and the simulator.  Receive-only app: nothing here drives a radio.
+self-tests and the simulator.  Nothing here drives a radio.
 
 Each builder returns (pulses, modulation, deviation_hz) where pulses is a list of
 (pulse_us, gap_us) pairs.

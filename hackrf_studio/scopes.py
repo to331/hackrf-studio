@@ -71,7 +71,7 @@ class _Scope(QtWidgets.QWidget):
     uses_spectra = False
     changed = QtCore.Signal()
 
-    def __init__(self, area: "ScopeArea"):
+    def __init__(self, area: ScopeArea):
         super().__init__()
         self.area = area
         self.opts = area.opts
@@ -629,7 +629,7 @@ class ScopePanel(QtWidgets.QFrame):
     """One scope with a type selector."""
     changed = QtCore.Signal()
 
-    def __init__(self, area: "ScopeArea", key: str):
+    def __init__(self, area: ScopeArea, key: str):
         super().__init__()
         self.area, self.key = area, key
         self.setFrameShape(QtWidgets.QFrame.StyledPanel)

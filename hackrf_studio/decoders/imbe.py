@@ -454,11 +454,6 @@ class ImbeDecoder:
         self.last_info = {"e0": e0, "errors": et}
         return self._decode_u(u, e0, et)
 
-    def decode_bits(self, d88) -> np.ndarray:
-        """Error-free 88 info bits (e.g. from a file)."""
-        self.last_info = {"e0": 0, "errors": 0}
-        return self._decode_u(bits_to_u(d88), 0, 0)
-
     def _decode_u(self, u, e0: int, et: int) -> np.ndarray:
         self.frames += 1
         self.errors += et

@@ -1,4 +1,4 @@
-"""The radio never starts (or restarts) while an update downloads (Tony, 0.11.0)."""
+"""The radio never starts (or restarts) while an update downloads."""
 import os
 import sys
 import threading
