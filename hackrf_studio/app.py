@@ -149,7 +149,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._scan_current = None
 
         self._build_controls()
-        self.scanner_view = ScannerView(self.presets.groups, self.settings)
+        self.scanner_view = ScannerView(self.presets.groups, self.settings,
+                                        log_folder=lambda: os.path.join(self.dir_edit.text(), "Scanner logs"),
+                                        radio_busy=self._scan_blocker)
+        self.scanner_view.scheduleNote.connect(lambda m: self.status(m, 15000))
         self.scanner_view.startRequested.connect(self.start_scan)
         self.scanner_view.stopRequested.connect(self.stop_scan)
         self.scanner_view.tuneRequested.connect(self.on_scan_hit_tune)
@@ -578,6 +581,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return ("fpv_auto",)
         if e.video is not None and self._video_hz is not None:
             return ("video", self._video_hz)
+        if e.scanner is not None:
+            return ("scan",)
         return ("listen", self.engine.listen_freq)
 
     def on_reset_radio(self, keep_gains: bool = False, delay_ms: int = 700, quiet: bool = False):
@@ -629,6 +634,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.start_meters()
             elif kind == "video":
                 self.start_video(mode[1])
+            elif kind == "scan":                  # e.g. after a USB stall: scan what the Scanner tab has picked
+                self.scanner_view.run_btn.setChecked(True)
             else:
                 self.start_btn.setChecked(True)
                 if self.engine.source is not None:
@@ -3395,7 +3402,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self.drones_view.refresh(e.drones.status(), e.drones.take_events())
 
     # ---- scanner ---------------------------------------------------------------
+    def _scan_blocker(self) -> str:
+        """Why a scheduled scan mustn't start the radio now ("" = it may)."""
+        if getattr(self, "_updating", False):
+            return "the app is updating, or the radio's firmware is being read or written"
+        return ""
+
     def start_scan(self, sc: Scanner):
+        if getattr(self, "_updating", False):      # never start the radio while an update downloads
+            self.status(self.start_btn.toolTip() or "The radio stays off during the update.", 8000)
+            self.scanner_view.set_running(None)
+            return
         self._stop_extra()
         src = self.engine.source
         if isinstance(src, FileSource):

@@ -10,10 +10,15 @@ active, then waits `hang_s` seconds and moves on.
 from __future__ import annotations
 
 import collections
+import csv
+import datetime as _dt
+import json
 import math
+import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from typing import NamedTuple
 
 import numpy as np
 
@@ -98,6 +103,10 @@ class Scanner:
         with self.lock:
             out, self._new_hits = self._new_hits, []
         return out
+
+    def hit_open(self, hit: dict) -> bool:
+        """Is the scanner still on this hit (its duration still growing)?"""
+        return hit is self._hit
 
     def status(self) -> dict:
         w = self.windows[self.wi] if self.windows and self.wi < len(self.windows) else None
@@ -241,3 +250,172 @@ def channels_from_presets(presets, default_bw: dict | None = None) -> list[Chann
             seen.add(key)
             uniq.append(c)
     return uniq
+
+
+# ---------------------------------------------------------------------------
+# scheduled scanning
+# ---------------------------------------------------------------------------
+def _hm(text: str) -> tuple[int, int]:
+    """(hour, minute) from "HH:MM"; ValueError if it isn't a time of day."""
+    h, m = (int(x) for x in str(text).strip().split(":")[:2])
+    if not (0 <= h < 24 and 0 <= m < 60):
+        raise ValueError(f"not a time of day: {text!r}")
+    return h, m
+
+
+@dataclass
+class ScanWindow:
+    """One scheduled scan of a frequency-list group: from `start` to `end` (24-hour "HH:MM",
+    local time) every day, or only on `date` ("YYYY-MM-DD"). An end at or before the start
+    runs past midnight (22:00 to 06:00 is overnight; 00:00 to 00:00 is the whole day)."""
+    start: str = "22:00"
+    end: str = "06:00"
+    group: str = ""
+    date: str = ""                 # "" = every day
+    enabled: bool = True
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_json(cls, d: dict) -> "ScanWindow":
+        w = cls(start=str(d.get("start", "22:00")), end=str(d.get("end", "06:00")),
+                group=str(d.get("group", "") or ""), date=str(d.get("date", "") or ""),
+                enabled=bool(d.get("enabled", True)))
+        _hm(w.start), _hm(w.end)
+        if w.date:
+            _dt.date.fromisoformat(w.date)
+        return w
+
+    def runs(self, around: _dt.datetime, days: int = 8) -> list[tuple[_dt.datetime, _dt.datetime]]:
+        """(start, end) of every run that could cover `around` or start within `days` after it."""
+        sh, sm = _hm(self.start)
+        eh, em = _hm(self.end)
+        if self.date:
+            dates = [_dt.date.fromisoformat(self.date)]
+        else:
+            dates = [around.date() + _dt.timedelta(days=k) for k in range(-1, days + 1)]
+        out = []
+        for d in dates:
+            s = _dt.datetime.combine(d, _dt.time(sh, sm))
+            e = _dt.datetime.combine(d, _dt.time(eh, em))
+            if e <= s:
+                e += _dt.timedelta(days=1)
+            out.append((s, e))
+        return out
+
+    def when_text(self) -> str:
+        day = "Every day" if not self.date else _dt.date.fromisoformat(self.date).strftime("%a %d %b %Y")
+        return f"{day}, {self.start}–{self.end}"
+
+
+class Run(NamedTuple):
+    """One run of a window: the scan that should be going between `start` and `end`."""
+    window: ScanWindow
+    start: _dt.datetime
+    end: _dt.datetime
+
+
+class ScanSchedule:
+    """When the scheduled scans run. Plain Python (no Qt) so it is easy to test: the Scanner tab
+    asks `active(now)` every few seconds and starts or stops the scanner when the answer changes.
+
+    Where windows overlap, the one that started last wins; when it ends the other carries on."""
+
+    def __init__(self, windows=(), enabled: bool = True):
+        self.windows: list[ScanWindow] = list(windows)
+        self.enabled = enabled
+
+    def _live(self) -> list[ScanWindow]:
+        return [w for w in self.windows if w.enabled and w.group] if self.enabled else []
+
+    def active(self, now: _dt.datetime) -> Run | None:
+        """The run that should be scanning at `now`, or None."""
+        best: Run | None = None
+        for w in self._live():
+            for s, e in w.runs(now, days=0):
+                if s <= now < e and (best is None or s > best.start):
+                    best = Run(w, s, e)
+        return best
+
+    def next_event(self, now: _dt.datetime) -> tuple[_dt.datetime, str, Run] | None:
+        """The next moment the scanner should start ("start", the run that begins) or stop
+        ("stop", the run that ends), within the next week; None if nothing is planned."""
+        cur = self.active(now)
+        times = sorted({t for w in self._live() for s, e in w.runs(now) for t in (s, e) if t > now})
+        for t in times:
+            a = self.active(t)
+            if a != cur:
+                return (t, "start", a) if a is not None else (t, "stop", cur)
+        return None
+
+    def next_start(self, now: _dt.datetime) -> Run | None:
+        """The next run that begins after `now` (not one already going, nor one carrying on
+        after an overlapping window ends)."""
+        t = now
+        for _ in range(8 * max(1, len(self.windows)) + 4):
+            ev = self.next_event(t)
+            if ev is None:
+                return None
+            t, kind, run = ev
+            if kind == "start" and run.start == t:
+                return run
+        return None
+
+    def to_json(self) -> str:
+        return json.dumps({"enabled": self.enabled, "windows": [w.to_json() for w in self.windows]})
+
+    @classmethod
+    def from_json(cls, text) -> "ScanSchedule":
+        try:
+            d = json.loads(text) if text else {}
+        except (TypeError, ValueError):
+            d = {}
+        out = []
+        for x in d.get("windows", []) if isinstance(d, dict) else []:
+            try:
+                out.append(ScanWindow.from_json(x))
+            except (AttributeError, TypeError, ValueError):
+                continue                      # a hand-edited or broken entry: drop it
+        return cls(out, enabled=bool(d.get("enabled", True)) if isinstance(d, dict) else True)
+
+
+def when_text(t: _dt.datetime, now: _dt.datetime) -> str:
+    """"today 22:00", "tomorrow 06:00" or "Thu 31 Dec 22:00"."""
+    days = (t.date() - now.date()).days
+    day = "today" if days == 0 else "tomorrow" if days == 1 else t.strftime("%a %d %b")
+    return f"{day} {t:%H:%M}"
+
+
+LOG_HEADER = ["Time", "MHz", "Channel", "Mode", "Strength (dB)", "Seconds"]
+
+
+def log_path(folder: str, day: _dt.date) -> str:
+    """The daily scanner log: <folder>/scan-YYYY-MM-DD.csv."""
+    return os.path.join(folder, f"scan-{day:%Y-%m-%d}.csv")
+
+
+def append_log(folder: str, rows: list[dict]) -> list[str]:
+    """Append rows to the daily logs and return the files written. A row is a hit
+    ({"time", "freq", "name", "mode", "snr", "duration"}) or a schedule note ({"time", "note"});
+    each goes into the file of the day it happened, which gets the column names when new."""
+    by_day: dict[str, list] = {}
+    for r in rows:
+        t = _dt.datetime.fromtimestamp(float(r["time"]))
+        stamp = t.strftime("%Y-%m-%d %H:%M:%S")
+        if "note" in r:
+            line = [stamp, "", r["note"], "schedule", "", ""]
+        else:
+            line = [stamp, f"{r['freq'] / 1e6:.4f}", r.get("name", ""), r.get("mode", ""),
+                    f"{float(r.get('snr', 0.0)):.0f}", f"{float(r.get('duration', 0.0)):.0f}"]
+        by_day.setdefault(log_path(folder, t.date()), []).append(line)
+    if by_day:
+        os.makedirs(folder, exist_ok=True)
+    for path, lines in by_day.items():
+        new = not os.path.exists(path) or os.path.getsize(path) == 0
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(LOG_HEADER)
+            w.writerows(lines)
+    return list(by_day)
