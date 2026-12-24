@@ -152,6 +152,80 @@ def _probe() -> GpuInfo:
                                f"Likely fix: {_STEP_HELP.get(step, 'update the NVIDIA driver')}.{drv_txt}")[:500])
 
 
+def parts_check() -> list[tuple[str, bool, str]]:
+    """Try every GPU part on its own and report each one (the GPU window's "Test every GPU part"):
+    the driver, each bundled NVIDIA library file, each Python module CuPy loads by name, then the
+    card itself (kernel, FFT through CuPy and through nvmath). Nothing stops at the first failure."""
+    import glob
+    import importlib
+    import sys
+    out: list[tuple[str, bool, str]] = []
+
+    def run(name, fn):
+        try:
+            out.append((name, True, str(fn() or "ok")))
+        except BaseException as e:  # noqa: BLE001 - report everything, including SystemExit from a module
+            out.append((name, False, f"{type(e).__name__}: {str(e)[:300]}"))
+
+    drv = _nvml_driver()
+    out.append(("NVIDIA driver", bool(drv), drv or "NVML didn't answer: driver missing or not running"))
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(sys.executable))
+    cuda_bin = os.path.join(base, "cuda", "bin")
+    dlls = sorted(glob.glob(os.path.join(cuda_bin, "*.dll")))
+    if os.name == "nt":
+        import ctypes
+        for d in dlls:
+            run(f"library {os.path.basename(d)}", lambda d=d: ctypes.WinDLL(d) and "loads")
+    else:
+        out.append(("NVIDIA library files", bool(dlls), f"{len(dlls)} in {cuda_bin}"))
+    mods = ["cupy", "cupy.fft", "cupy.cuda.cufft", "cuda.bindings.runtime", "cuda.core", "nvmath",
+            "nvmath.bindings.cycufft", "nvmath.fft"]
+    lst = os.path.join(base, "gpu_modules.txt")
+    if os.path.isfile(lst):
+        with open(lst, encoding="utf-8") as f:
+            mods += [m.strip() for m in f if m.strip() and m.strip() not in mods
+                     and not m.startswith(("nvmath.device", "nvmath.distributed", "nvmath.sparse",
+                                           "nvmath.linalg", "nvmath.tensor", "nvmath.bindings.nvpl"))]
+    for m in mods:
+        run(f"module {m}", lambda m=m: importlib.import_module(m) and "imports")
+
+    def card():
+        import cupy as cp
+        n = cp.cuda.runtime.getDeviceCount()
+        p = cp.cuda.runtime.getDeviceProperties(0)
+        nm = p["name"].decode() if isinstance(p["name"], bytes) else str(p["name"])
+        return f"{n} card(s): {nm}, compute {p['major']}.{p['minor']}"
+    run("find the card", card)
+
+    def kernel():
+        import cupy as cp
+        v = float((cp.arange(1024, dtype=cp.float32) * 2).sum().get())
+        if abs(v - 1047552.0) > 1:
+            raise RuntimeError(f"wrong answer {v}")
+        return "right answer"
+    run("GPU arithmetic", kernel)
+
+    def fft_cupy():
+        import cupy as cp
+        f = cp.fft.fft(cp.arange(1024, dtype=cp.complex64))
+        if abs(float(cp.abs(f[0]).get()) - 523776.0) > 1:
+            raise RuntimeError("wrong answer")
+        return "right answer"
+    run("GPU FFT (CuPy)", fft_cupy)
+
+    def fft_nvmath():
+        import cupy as cp
+        import nvmath
+        f = nvmath.fft.fft(cp.arange(1024, dtype=cp.complex64))
+        if abs(float(cp.abs(f[0]).get()) - 523776.0) > 1:
+            raise RuntimeError("wrong answer")
+        return "right answer"
+    run("GPU FFT (nvmath)", fft_nvmath)
+    lines = [f"{'OK  ' if ok else 'FAIL'} {n}: {d}" for n, ok, d in out]
+    _write_probe_log(["Test every GPU part"] + lines)
+    return out
+
+
 def info() -> GpuInfo:
     global _info, _xp
     with _lock:

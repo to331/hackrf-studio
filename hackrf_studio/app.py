@@ -1348,6 +1348,43 @@ class MainWindow(QtWidgets.QMainWindow):
             self.status("GPU check copied: paste it into a message.", 6000)
         details.clicked.connect(copy_details)
         row.addWidget(details)
+        if edition.IS_GPU:
+            parts = QtWidgets.QPushButton("Test every GPU part")
+            parts.setToolTip("Tries the driver, each NVIDIA library, each module and the card one by one,\n"
+                             "and lists which ones work. Copy details then has the whole list.")
+
+            def test_parts():
+                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+                try:
+                    res = accel.parts_check()
+                finally:
+                    QtWidgets.QApplication.restoreOverrideCursor()
+                bad = [r for r in res if not r[1]]
+                box = QtWidgets.QDialog(dlg)
+                box.setWindowTitle("GPU parts")
+                box.resize(760, 520)
+                bv = QtWidgets.QVBoxLayout(box)
+                bv.addWidget(QtWidgets.QLabel(
+                    f"<b>{len(res) - len(bad)} of {len(res)} parts work.</b>"
+                    + (f" {len(bad)} failed (listed first)." if bad else " Everything loaded.")))
+                txt = QtWidgets.QPlainTextEdit()
+                txt.setReadOnly(True)
+                txt.setPlainText("\n".join(f"{'FAIL' if not ok else 'OK  '}  {n}: {d}"
+                                           for n, ok, d in bad + [r for r in res if r[1]]))
+                bv.addWidget(txt, 1)
+                bb = QtWidgets.QHBoxLayout()
+                cp_ = QtWidgets.QPushButton("Copy list")
+                cp_.clicked.connect(lambda: QtWidgets.QApplication.clipboard().setText(
+                    f"HackRF Studio {__version__} GPU parts\n" + txt.toPlainText()))
+                bb.addWidget(cp_)
+                bb.addStretch(1)
+                ok_ = QtWidgets.QPushButton("Close")
+                ok_.clicked.connect(box.accept)
+                bb.addWidget(ok_)
+                bv.addLayout(bb)
+                box.exec()
+            parts.clicked.connect(test_parts)
+            row.addWidget(parts)
         if os.name == "nt":
             sc = QtWidgets.QPushButton("Create desktop icon")
             sc.clicked.connect(self.on_create_desktop_icon)
