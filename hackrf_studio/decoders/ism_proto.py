@@ -435,13 +435,37 @@ def slice_mc_zerobit(p, g, short, reset, tolerance=0.0) -> list[list[str]]:
     return out
 
 
+def slice_dmc(p, g, short, long, reset, tolerance) -> list[list[str]]:
+    """Differential Manchester: two short half-symbols are a 1, one long symbol is a 0."""
+    out: list[list[str]] = []
+    bb = _BB()
+    w = [x for pair in zip(p, g) for x in pair]
+    n = 0
+    while n < len(w):
+        if abs(w[n] - short) < tolerance:
+            bb.bit("1")
+            n += 1
+            nxt = w[n] if n < len(w) else 0.0
+            if abs(nxt - short) > tolerance:
+                if nxt >= reset - tolerance:
+                    n -= 1
+                elif bb.rows and bb.rows[-1]:
+                    bb.row()
+        elif abs(w[n] - long) < tolerance:
+            bb.bit("0")
+        elif w[n] >= reset - tolerance and bb.rows:
+            out.append(bb.take())
+        n += 1
+    return out
+
+
 # ---------------------------------------------------------------------------
 # devices
 # ---------------------------------------------------------------------------
 @dataclass
 class Device:
     name: str               # rtl_433 device name (what it decodes)
-    modulation: str         # OOK_PCM, OOK_PWM, OOK_PPM, OOK_MC_ZEROBIT, FSK_PCM
+    modulation: str         # OOK_ or FSK_ + PCM, PWM, PPM, MC_ZEROBIT, DMC
     short: float
     long: float
     reset: float
@@ -451,6 +475,7 @@ class Device:
     tolerance: float = 0.0
     source: str = ""        # rtl_433 file it is based on
     kind: str = "weather"
+    weak: bool = False      # few check bits: ignored when another decoder recognised the burst
 
     def slice(self, p, g) -> list[list[str]]:
         m = self.modulation.split("_", 1)[1]
@@ -462,6 +487,8 @@ class Device:
             return slice_ppm(p, g, self.short, self.long, self.reset, self.gap, self.sync, self.tolerance)
         if m == "MC_ZEROBIT":
             return slice_mc_zerobit(p, g, self.short, self.reset, self.tolerance)
+        if m == "DMC":
+            return slice_dmc(p, g, self.short, self.long, self.reset, self.tolerance)
         raise ValueError(self.modulation)
 
     @property
@@ -1376,10 +1403,23 @@ DEVICES: list[Device] = [
 ]
 
 
+def all_devices() -> list[Device]:
+    """DEVICES plus the ones in ism_more (which imports this module, hence the late import)."""
+    global _ALL
+    if _ALL is None:
+        from .ism_more import DEVICES as MORE
+        _ALL = DEVICES + MORE
+    return _ALL
+
+
+_ALL: list[Device] | None = None
+
+
 def decode_pulses(p, g, fsk: bool, devices: list[Device] | None = None) -> list[dict]:
     """Run every device of the right modulation over one pulse list."""
-    out = []
-    for dev in (devices or DEVICES):
+    out: list[dict] = []
+    weak: list[dict] = []
+    for dev in (devices or all_devices()):
         if dev.fsk != fsk:
             continue
         for rows in dev.slice(p, g):
@@ -1390,5 +1430,5 @@ def decode_pulses(p, g, fsk: bool, devices: list[Device] | None = None) -> list[
             for e in evs:
                 e["protocol"] = dev.name
                 e.setdefault("kind", dev.kind)
-                out.append(e)
-    return out
+                (weak if dev.weak else out).append(e)
+    return out or weak
