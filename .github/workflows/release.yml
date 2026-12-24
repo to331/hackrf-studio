@@ -70,6 +70,7 @@ jobs:
           python tests/test_layout_cleanup.py
           python tests/test_explain.py
           python tests/test_scan_schedule.py
+          python tests/test_signal_library.py
           python tests/test_gpu.py
           python tests/test_gpu_controls.py
 

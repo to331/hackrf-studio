@@ -296,14 +296,16 @@ def _nearby_presets(presets: list, hz: float, bw: float) -> list:
 # ---------------------------------------------------------------------------
 def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, search_hz: float | None = None,
              presets: list | None = None, max_samples: int = 1 << 21, notch_hz: float | None = None,
-             overloaded: bool = False) -> dict:
+             overloaded: bool = False, library=None) -> dict:
     """Measure and classify the signal near `freq` (absolute Hz; None = the strongest
     signal in the snippet).  iq: complex samples at `fs`, tuned to `center`.
     search_hz: how far from `freq` the signal may be (default: 5 % of fs, at least 50 kHz).
     presets: catalog.Preset list to cross-check (None = the built-in list, [] = none).
     notch_hz: the receiver's own centre (absolute Hz): its DC spike is never taken for a signal
     unless the asked-for frequency is right on it.  overloaded: the receiver reported clipping
-    (the guesses are marked less sure and the note says to lower the gain)."""
+    (the guesses are marked less sure and the note says to lower the gain).
+    library: siglib.Library of the user's saved signals ("My signals"); a close match goes to the
+    top of the guesses as "Looks like your saved signal 'NAME'"."""
     x = np.asarray(iq, np.complex64)[:max_samples]
     fs = float(fs)
     res = {"freq": float(freq if freq is not None else center), "center": float(center), "fs": fs,
@@ -635,7 +637,7 @@ def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, sear
         res["allocation"] = ""
     near = _nearby_presets(presets, hz, bw99) if hz > 0 else []
     res["presets"] = [p.name for p in near]
-    res["candidates"] = _rank(res, near, sc)
+    res["candidates"] = _rank(res, near, sc, library)
     # real-world caveats: weak or clipped signals make every measurement shakier
     scale = 1.0
     if res["snr_db"] < 12:
@@ -652,7 +654,7 @@ def identify(iq, fs: float, center: float = 0.0, freq: float | None = None, sear
     return res
 
 
-def _rank(res: dict, near: list, sc: dict) -> list[dict]:
+def _rank(res: dict, near: list, sc: dict, library=None) -> list[dict]:
     hz = res["freq"]
     mhz = hz / 1e6
     mod = res["modulation"]
@@ -708,7 +710,13 @@ def _rank(res: dict, near: list, sc: dict) -> list[dict]:
     seen = {}
     for c in sorted(out, key=lambda c: -c["confidence"]):
         seen.setdefault(c["name"], c)
-    return list(seen.values())[:8]
+    ranked = list(seen.values())[:8]
+    if library is not None:
+        try:                                        # the user's own saved signals ("My signals") first
+            ranked = library.promote(res, ranked)
+        except Exception:  # noqa: BLE001 - a broken library never stops the identifier
+            pass
+    return ranked
 
 
 def summary_line(res: dict) -> str:
@@ -723,6 +731,8 @@ def summary_line(res: dict) -> str:
         parts.append(f"{res['baud']:g} Bd")
     parts.append("bursts" if res.get("bursty") else "steady")
     c = res.get("candidates") or []
-    if c:
+    if c and "closeness" in c[0]:
+        parts.append(f"→ {c[0]['name']} ({c[0]['closeness']:.0%} close)")
+    elif c:
         parts.append(f"→ {c[0]['name']} ({c[0]['confidence']:.0%})")
     return ", ".join(parts)

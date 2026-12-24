@@ -467,6 +467,9 @@ if QtWidgets is not None:
             self.btn_id = QtWidgets.QPushButton("🔎 Identify")
             for w in (self.btn_save, self.btn_id):
                 w.setEnabled(False)
+            self.btn_lib = QtWidgets.QPushButton("📚 My signals…")
+            self.btn_lib.setToolTip("Signals you've named with “Save to My signals…” in the identify result:\n"
+                                    "see, rename, delete or export them")
             top.addWidget(self.live)
             top.addWidget(QtWidgets.QLabel("Show"))
             top.addWidget(self.span)
@@ -477,6 +480,7 @@ if QtWidgets is not None:
             top.addWidget(self.bw)
             top.addWidget(self.btn_save)
             top.addWidget(self.btn_id)
+            top.addWidget(self.btn_lib)
             top.addStretch(1)
             lay.addLayout(top)
             self.pic = _Picture()
@@ -496,6 +500,7 @@ if QtWidgets is not None:
             self.pic.clicked.connect(self._on_click)
             self.btn_save.clicked.connect(lambda: self.save_pick())
             self.btn_id.clicked.connect(lambda: self.identify_pick())
+            self.btn_lib.clicked.connect(self.open_library)
             self.timer = QtCore.QTimer(self)
             self.timer.timeout.connect(self.refresh)
             self.timer.start(250)
@@ -613,11 +618,18 @@ if QtWidgets is not None:
             if got is None:
                 self.status.setText("No IQ kept for that moment.")
                 return None
-            from . import sigid
+            from . import sigid, siglib_view
             iq, center, fs, _ts = got
-            res = sigid.identify(iq, fs, center, f, search_hz=(f_hi - f_lo) / 2)
+            res = sigid.identify(iq, fs, center, f, search_hz=(f_hi - f_lo) / 2, library=siglib_view.library())
             self.status.setText("Identify: " + sigid.summary_line(res))
             self.identified.emit(res)
             return res
+
+        def open_library(self):
+            """My signals (saved with “Save to My signals…” in the identify result)."""
+            from . import siglib_view
+            d = siglib_view.LibraryDialog(self, siglib_view.library())
+            d.exec()
+            return d
 else:                                         # pragma: no cover
     ScrubBackView = None

@@ -2537,7 +2537,7 @@ class MainWindow(QtWidgets.QMainWindow):
         d.show()
 
     def identify_here(self):
-        from . import sigid
+        from . import sigid, siglib_view
         e = self.engine
         if e.source is None:
             QtWidgets.QMessageBox.information(self, "Identify", "Start the radio first, then tune to the signal.")
@@ -2559,17 +2559,13 @@ class MainWindow(QtWidgets.QMainWindow):
         iq, center, fs, _t = got
         hw = getattr(e.source, "center_freq", None)
         self._show_identified(sigid.identify(iq, fs, center, f, notch_hz=hw,
-                                             overloaded=bool(getattr(e, "overload", False))))
+                                             overloaded=bool(getattr(e, "overload", False)),
+                                             library=siglib_view.library()))
 
     def _show_identified(self, res: dict):
-        from . import sigid
+        from . import siglib_view
         self._last_sigid = (float(res.get("freq") or self.engine.listen_freq or 0.0), res)   # lockout tags
-        lines = [sigid.summary_line(res), ""]
-        for c in (res.get("candidates") or [])[:5]:
-            lines.append(f"{c['confidence'] * 100:.0f}%  {c['name']}: {c['reason']}")
-        for n in res.get("notes") or []:
-            lines.append(f"Note: {n}")
-        QtWidgets.QMessageBox.information(self, "Signal identifier", "\n".join(lines))
+        siglib_view.show_result(self, res, notify=lambda m: self.status(m, 8000))   # + Save to My signals…
 
     # generic start/stop for the receivers on engine.extra
     def _stop_kind(self, kind: str, view):
