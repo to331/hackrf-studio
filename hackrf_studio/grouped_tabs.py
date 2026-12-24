@@ -9,7 +9,7 @@ from PySide6 import QtGui, QtWidgets
 # Section name, then words that put a page in it (matched against the page's label, first match wins).
 GROUPS: list[tuple[str, tuple[str, ...]]] = [
     ("📡 Listen", ("spectrum", "scanner", "band survey", "history", "recordings")),
-    ("🗺 Maps && tracking", ("map", "drones", "balloons", "acars")),
+    ("🗺 Maps && tracking", ("map", "drones", "balloons", "acars", "signal finder")),
     ("📺 Video && TV", ("fpv", "digital tv", "camera")),
     ("📟 Decoders", ("decoders", "satellites", "lora", "sensors", "meters", "railroad", "hotspots")),
     ("📻 Trunking", ("trunk",)),

@@ -2106,7 +2106,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sensors.stopRequested.connect(lambda: self._stop_kind("ism", self.sensors))
         self.sensors.showUnknownChanged.connect(
             lambda on: self._extra_kind == "ism" and setattr(self.engine.extra, "show_unknown", on))
-        self.tabs.addTab(self.sensors, "🌡 Sensors")
+        self.sensors_host = self._host("🌡 Sensors && meters", [(self.sensors, "🌡 Sensors (315 / 433 / 915 MHz)")])
         self.sonde_tracker = SondeTracker()
         self.aircraft.sondes = self.sonde_tracker
         self.sonde = SondeView(self.sonde_tracker, self.settings)
@@ -2163,7 +2163,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.trunk = TrunkView(self.trunk_tracker, self.settings)
         self.trunk.startRequested.connect(self.start_p25)
         self.trunk.stopRequested.connect(lambda: self._stop_kind("p25", self.trunk))
-        self.tabs.addTab(self.trunk, "📻 Trunking")
         from .trunkscan_view import TrunkScannerView
         self.tscan = TrunkScannerView(self.settings)
         self.tscan.audio_sink = self.audio.write
@@ -2175,7 +2174,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tscan.alertRaised.connect(self._on_scan_alert)
         self.tscan.tuneRequested.connect(self._tune_station)
         self.tscan.preload_lists()
-        self.tabs.insertTab(self.tabs.indexOf(self.trunk), self.tscan, "📟 Trunk scanner")
+        self.trunk_host = self._host("📟 Trunk scanner", [(self.tscan, "📟 Scanner"),
+                                                       (self.trunk, "📻 P25 control channel monitor")])
         self.eot_tracker, self.clip_tracker, self.act_tracker = E.EotTracker(), RR.ClipTracker(), ACT.ActivityTracker()
         self.rail = RailView(self.eot_tracker, self.clip_tracker, self.act_tracker, self.settings)
         self.rail.eot.startRequested.connect(self.start_eot)
@@ -2192,12 +2192,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camfinder.startRequested.connect(self.start_camfinder)
         self.camfinder.stopRequested.connect(self.stop_camfinder)
         self.camfinder.watchVideoRequested.connect(self._camfinder_watch)
-        self.tabs.addTab(self.camfinder, "📷 Camera finder")
         from .hotspots_view import HotspotsView
         self.hotspots = HotspotsView(self.settings)
         self.hotspots.startRequested.connect(self.start_hotspots)
         self.hotspots.stopRequested.connect(self.stop_hotspots)
-        self.tabs.addTab(self.hotspots, "📶 Wi-Fi hotspots")
+        dv = self.drones_view.tabs                       # the drone signal finder joins the other finders
+        dv.removeTab(dv.indexOf(self.finder))
+        dv.setTabBarAutoHide(True)
+        self.finder_host = self._host("📡 Signal finder", [(self.finder, "📡 Any signal (drones, transmitters)"),
+                                                          (self.camfinder, "📷 Hidden cameras"),
+                                                          (self.hotspots, "📶 Wi-Fi hotspots")])
         try:
             from .tv_view import TvView
             self.tv = TvView(self.settings, companion=self._companion)
@@ -2219,6 +2223,33 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.addTab(self.firmware, "🔧 Firmware")
         self._replay_dialogs = []
 
+    def _host(self, label: str, pages) -> QtWidgets.QTabWidget:
+        """One tab that holds several related pages (features that did the same job, combined)."""
+        h = QtWidgets.QTabWidget()
+        h.setObjectName("subtabs")
+        h.setDocumentMode(True)
+        for w, name in pages:
+            h.addTab(w, name)
+        self.tabs.addTab(h, label)
+        return h
+
+    def _show(self, w: QtWidgets.QWidget):
+        """Bring a page to the front, opening the combined tab (and any page tabs) it sits in."""
+        for i in range(self.tabs.count()):
+            top = self.tabs.widget(i)
+            if top is w or top.isAncestorOf(w):
+                self.tabs.setCurrentWidget(top)
+                break
+        par = w.parentWidget()
+        while par is not None and par is not self:
+            if isinstance(par, QtWidgets.QTabWidget) and not isinstance(par, type(self.tabs)):
+                for k in range(par.count()):
+                    pg = par.widget(k)
+                    if pg is w or pg.isAncestorOf(w):
+                        par.setCurrentIndex(k)
+                        break
+            par = par.parentWidget()
+
     def _build_meters_tab(self):
         from .decoders.meters import MeterTracker
         from .meters_view import MetersView
@@ -2228,7 +2259,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.meters.stopRequested.connect(lambda: self._stop_kind("meters", self.meters))
         self.meters.bcdChanged.connect(
             lambda on: self._extra_kind == "meters" and setattr(self.engine.extra, "r900_bcd", on))
-        self.tabs.insertTab(self.tabs.indexOf(self.sensors) + 1, self.meters, "🔌 Utility meters")
+        self.sensors_host.addTab(self.meters, "🔌 Utility meters (900 MHz)")   # one place for sensors and meters
 
     def start_meters(self):
         from .decoders import meters
@@ -2382,7 +2413,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.sensors.band.setCurrentIndex(i)
             self.start_sensors(float(self.sensors.selected_frequency()))
         elif m == "METER":
-            self.tabs.setCurrentWidget(self.meters)
+            self._show(self.meters)
             self.start_meters()
         elif m == "SONDE":
             self.tabs.setCurrentWidget(self.sonde)
@@ -2421,11 +2452,11 @@ class MainWindow(QtWidgets.QMainWindow):
             kind = {"PTC": "ptc", "TOLL": "toll"}.get(m) or ("fob315" if f < 400e6 else "fob433")
             self.start_activity({"kind": kind, "wide": False})
         elif m == "TRUNK":
-            self.tabs.setCurrentWidget(self.trunk)
+            self._show(self.trunk)
             self.trunk.add_many(f"{f / 1e6:.5f}")
             self.start_p25([{"freq": f, "label": p.name}])
         elif m == "CAM":
-            self.tabs.setCurrentWidget(self.camfinder)
+            self._show(self.camfinder)
             self.camfinder._start()
 
     # camera finder (runs on engine.tool at 20 Msps, like the drone modes)
@@ -3520,7 +3551,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 "meters": self.meters, "hotspots": self.hotspots}
         for key, w in tabs.items():
             i = self.tabs.indexOf(w)
-            if i < 0:
+            if i < 0:                                  # a page inside a combined tab
+                why = radios.tab_reason(p, key)
+                w.setEnabled(why is None)
+                w.setToolTip(why or "")
                 continue
             why = radios.tab_reason(p, key)
             self.tabs.setTabEnabled(i, why is None)
