@@ -37,7 +37,7 @@ hackrf_studio/
   aircraft_view.py  Leaflet map (aircraft, ships, APRS, drones) + tables
   decoders_view.py  Decoders tab
   presets_view.py   frequency list panel with right-click actions
-  updater.py        GitHub Releases update check + self-install
+  updater.py        GitHub Releases update check + self-install; checks on the next start that it worked
   presets.json      built-in frequency list (edit freely)
   web/              map page + bundled Leaflet 1.9.4
 packaging/          PyInstaller spec + launcher for the standalone .exe

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass
 
 
 def _detect() -> str:
@@ -178,6 +179,143 @@ def create_shortcuts(desktop: bool = True, start_menu: bool = True, exe: str | N
         return f"Couldn't make the shortcuts: {(_decode(r.stderr) or _decode(r.stdout)).strip()[:300]}"
     where = " and ".join(w for w, on in (("the Desktop", desktop), ("the Start menu", start_menu)) if on)
     return f"Added \"{APP_NAME}\" to {where}."
+
+
+# --------------------------------------------------------------------------
+# Shortcuts that open a different copy (a new zip unpacked beside the old folder)
+# --------------------------------------------------------------------------
+COPIES_KEY = "shortcuts_copies"          # JSON {exe path: version}: the copies that have run
+CHECKED_KEY = "shortcuts_checked"        # the copy and version whose shortcuts were found right
+DECLINED_KEY = "shortcuts_declined"      # JSON [exe, targets]: "leave them" was the answer
+
+
+@dataclass
+class Shortcut:
+    path: str
+    target: str
+
+
+def find_shortcuts_script() -> str:
+    """The PowerShell that lists this app's shortcuts on the Desktop and in the Start menu: ours,
+    and any the user made to a copy's .exe. Paths are printed as base64, because PowerShell's
+    output goes through the console code page."""
+    return (
+        "$ErrorActionPreference='Stop';"
+        "function b($t){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$t))};"
+        "$s=New-Object -ComObject WScript.Shell;"
+        "foreach($d in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){"
+        "if(-not $d -or -not (Test-Path -LiteralPath $d)){continue};"
+        "foreach($f in @(Get-ChildItem -LiteralPath $d -Filter '*.lnk' -File)){"
+        "try{$t=$s.CreateShortcut($f.FullName).TargetPath}catch{continue};"
+        f"if($t -and ($f.Name -eq {_ps(APP_NAME + '.lnk')} -or ($t -split '\\\\')[-1] -eq {_ps(EXE_NAME)}))"
+        "{Write-Output ((b $f.FullName)+' '+(b $t))}}}"
+    )
+
+
+def parse_shortcuts(out: str) -> list[Shortcut]:
+    import base64
+    found = []
+    for line in out.split("\n"):
+        parts = line.split()
+        if len(parts) == 2:
+            found.append(Shortcut(*(base64.b64decode(p).decode("utf-8") for p in parts)))
+    return found
+
+
+def shortcuts_elsewhere(shortcuts: list[Shortcut], exe: str) -> list[Shortcut]:
+    """The shortcuts that open something other than `exe`. One that can't be read for sure is
+    left out: WScript.Shell puts ? for letters outside the PC's code page."""
+    def same(a: str, b: str) -> bool:
+        try:
+            return os.path.samefile(a, b)        # sees through short names and junctions
+        except OSError:
+            import ntpath
+            return ntpath.normcase(ntpath.normpath(a)) == ntpath.normcase(ntpath.normpath(b))
+    return [s for s in shortcuts if "?" not in s.target and "?" not in s.path and not same(s.target, exe)]
+
+
+def repoint_script(paths: list[str], exe: str | None = None) -> str:
+    t = shortcut_target(exe)
+    return (
+        "$ErrorActionPreference='Stop';"
+        "$s=New-Object -ComObject WScript.Shell;"
+        f"foreach($p in @({','.join(_ps(p) for p in paths)})){{"
+        "$l=$s.CreateShortcut($p);"
+        f"$l.TargetPath={_ps(t['target'])};$l.Arguments={_ps(t['args'])};"
+        f"$l.WorkingDirectory={_ps(t['workdir'])};$l.IconLocation={_ps(t['icon'])};$l.Save();"
+        # read it back: letters outside the PC's code page don't survive
+        f"if($s.CreateShortcut($p).TargetPath -ne {_ps(t['target'])}){{throw 'Windows did not keep the new path'}}}}"
+    )
+
+
+def find_shortcuts_elsewhere() -> list[Shortcut]:
+    """This app's shortcuts that open a different copy. Raises if PowerShell can't tell."""
+    r = _run_powershell(find_shortcuts_script())
+    if r.returncode != 0:
+        raise RuntimeError(_decode(r.stderr).strip()[:300])
+    return shortcuts_elsewhere(parse_shortcuts(_decode(r.stdout)), os.path.abspath(sys.executable))
+
+
+def repoint_shortcuts(paths: list[str]) -> str:
+    """Make these shortcuts open this copy. Returns a message for the user; never raises."""
+    try:
+        r = _run_powershell(repoint_script(paths))
+    except Exception as e:  # noqa: BLE001 - no PowerShell, timed out...
+        return f"Couldn't change the shortcuts: {type(e).__name__}: {e}"[:300]
+    if r.returncode != 0:
+        return f"Couldn't change the shortcuts: {(_decode(r.stderr) or _decode(r.stdout)).strip()[:300]}"
+    return f"{APP_NAME}'s shortcuts now open this copy."
+
+
+def _json_setting(settings, key: str, default):
+    import json
+    try:
+        v = json.loads(settings.value(key, "") or "null")
+    except (TypeError, ValueError):
+        return default
+    return v if isinstance(v, type(default)) else default
+
+
+def remember_copy(settings, exe: str, version: str) -> None:
+    """Note that this copy has run, so another copy can say which version a shortcut opens."""
+    import json
+    copies = _json_setting(settings, COPIES_KEY, {})
+    copies[exe] = version
+    settings.setValue(COPIES_KEY, json.dumps({k: v for k, v in copies.items() if k == exe or os.path.isfile(k)}))
+
+
+def copy_version(settings, exe: str) -> str:
+    """The version of another copy, or "" if it never ran (or is older than this check)."""
+    import ntpath
+    for k, v in _json_setting(settings, COPIES_KEY, {}).items():
+        if ntpath.normcase(k) == ntpath.normcase(exe):
+            return str(v)
+    return ""
+
+
+def should_check_shortcuts(settings, version: str) -> bool:
+    """Only the .exe build has copies to mix up. Starting PowerShell takes a second or two, so a
+    copy whose shortcuts were right isn't checked again until it's updated."""
+    if os.name != "nt" or not is_frozen() or os.environ.get("HACKRF_STUDIO_NO_SHORTCUTS"):
+        return False
+    return unzipped_ok() and settings.value(CHECKED_KEY, "") != f"{sys.executable}|{version}"
+
+
+def shortcuts_right(settings, version: str) -> None:
+    settings.setValue(CHECKED_KEY, f"{sys.executable}|{version}")
+
+
+def _choice(found: list[Shortcut]) -> list:
+    return [sys.executable, sorted({s.target for s in found})]
+
+
+def was_declined(settings, found: list[Shortcut]) -> bool:
+    return _json_setting(settings, DECLINED_KEY, []) == _choice(found)
+
+
+def decline(settings, found: list[Shortcut]) -> None:
+    import json
+    settings.setValue(DECLINED_KEY, json.dumps(_choice(found)))
 
 
 def should_offer_shortcuts(settings) -> bool:

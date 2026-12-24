@@ -49,6 +49,14 @@ def _is_gpu_edition() -> bool:
 
 def _report_crash():
     text = traceback.format_exc()
+    advice = ""
+    try:                             # a half-copied update is the likeliest reason not to start
+        from hackrf_studio import updater
+        r = updater.check_last_update()
+        if r is not None and r.status != "ok":
+            advice = "\n\n" + updater.describe_problem(r) + "\n" + updater.RELEASES_PAGE
+    except Exception:  # noqa: BLE001 - the update code may be what's broken
+        pass
     try:
         d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "HackRF Studio")
         os.makedirs(d, exist_ok=True)
@@ -59,7 +67,7 @@ def _report_crash():
         pass
     if os.name == "nt":
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text[-1500:], "HackRF Studio failed to start", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, text[-1500:] + advice, "HackRF Studio failed to start", 0x10)
     elif sys.stderr is not None:
         sys.stderr.write(text)
 

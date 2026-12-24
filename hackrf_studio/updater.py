@@ -4,6 +4,10 @@ Each release on https://github.com/to331/hackrf-studio carries a
 HackRF-Studio-Windows.zip built by GitHub Actions. The standalone .exe build
 downloads it, unpacks it next to itself and restarts. A source install (run
 with run_windows.bat) just gets a link to the release page.
+
+The copy happens after the app has closed, so the app can't see it fail. Each update
+therefore leaves a note of what was installed where, the script adds robocopy's result,
+and check_last_update() compares both with the running version on the next start.
 """
 from __future__ import annotations
 
@@ -18,7 +22,7 @@ import zipfile
 from dataclasses import dataclass
 
 from . import __version__
-from .edition import ASSET_NAME, EXE_NAME
+from .edition import ASSET_NAME, EDITION, EXE_NAME
 
 REPO = "to331/hackrf-studio"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -98,8 +102,123 @@ def prepare_update(zip_path: str) -> str:
     raise RuntimeError(f"The downloaded update doesn't contain {EXE_NAME}.")
 
 
-def launch_installer_and_quit(new_dir: str) -> None:
-    """Windows .exe build only: copy `new_dir` over this app once it exits, then restart it."""
+# --------------------------------------------------------------------------
+# Did the last update work?
+# --------------------------------------------------------------------------
+def _state_path(name: str) -> str:
+    """A file in %APPDATA%\\HackRF Studio; each edition has its own."""
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "HackRF Studio", f"{name}-{EDITION}")
+
+
+def _pending_path() -> str:
+    return _state_path("update-pending") + ".json"
+
+
+def _result_path() -> str:
+    return _state_path("update-result") + ".txt"
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def record_pending_update(expected: str, folder: str, new_dir: str) -> None:
+    """Note what is about to be installed. Raises OSError if it can't be written: better no
+    update than one that can fail unnoticed."""
+    os.makedirs(os.path.dirname(_pending_path()), exist_ok=True)
+    _remove(_result_path())                      # an earlier update's
+    tmp = _pending_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"expected": expected, "folder": folder, "new_dir": new_dir}, f)
+    os.replace(tmp, _pending_path())
+
+
+def clear_pending_update() -> None:
+    for p in (_pending_path(), _result_path()):
+        try:
+            _remove(p)
+        except OSError:
+            pass
+
+
+@dataclass
+class UpdateResult:
+    status: str             # "ok", or why not: "failed", "incomplete", "unfinished", "other_copy", "mismatch"
+    expected: str
+    folder: str             # where the update was installed
+    new_dir: str            # the unpacked update (kept after a failure)
+    code: int | None        # robocopy's exit code; None = the script never got that far
+
+    def can_retry_from_disk(self) -> bool:
+        return bool(self.new_dir) and os.path.isfile(os.path.join(self.new_dir, EXE_NAME))
+
+
+def same_path(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)            # sees through short names and junctions
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def check_last_update(running: str = __version__, folder: str | None = None) -> UpdateResult | None:
+    """How the last update went, or None if there is nothing to say. The note stays until
+    clear_pending_update()."""
+    try:
+        with open(_pending_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        expected, target, new_dir = str(d["expected"]), str(d["folder"]), str(d["new_dir"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        with open(_result_path(), encoding="ascii") as f:
+            code = int(f.read().strip())
+    except (OSError, ValueError):
+        code = None
+    copied = code is not None and 0 <= code < 8          # robocopy: 8 and up = some files failed
+    here = same_path(target, folder or app_dir())
+    if parse_version(running) > parse_version(expected) or (
+            parse_version(running) == parse_version(expected) and (copied or not here)):
+        status = "ok"
+    elif code is None:
+        status = "unfinished"
+    elif not copied:
+        # the .exe carries the version: it can be new while files beside it are still old
+        status = "incomplete" if parse_version(running) == parse_version(expected) else "failed"
+    else:
+        status = "mismatch" if here else "other_copy"
+    return UpdateResult(status, expected, target, new_dir, code)
+
+
+def describe_problem(r: UpdateResult, running: str = __version__) -> str:
+    """What to tell the user about an update that didn't work."""
+    tips = ("Close any other HackRF Studio windows before trying again. If it keeps failing, your antivirus "
+            "or the folder's permissions may be blocking it: download the zip from the releases page and "
+            "unzip it into a new folder.")
+    if r.status == "failed":
+        what = (f"The update to {r.expected} failed: Windows couldn't copy the new files (robocopy code {r.code}). "
+                f"You are still running {running}.")
+    elif r.status == "incomplete":
+        what = (f"The update to {r.expected} was only partly installed: some files couldn't be copied "
+                f"(robocopy code {r.code}). The app may not work properly until it's installed again.")
+    elif r.status == "unfinished":
+        what = (f"The update to {r.expected} hasn't finished. You are running {running}.\n\n"
+                "If you opened the app while it was still updating, close it, wait a minute and open it again.")
+    elif r.status == "other_copy":
+        return (f"The update to {r.expected} was installed in\n{r.folder}\n\n"
+                f"but you opened a different copy, version {running}, in\n{app_dir()}\n\n"
+                "Open the app from the first folder, or choose Try again to update this copy too.")
+    else:
+        what = (f"The update to {r.expected} was copied, but the app that started is still {running}.")
+    return f"{what}\n\nFolder: {r.folder}\n\n{tips}"
+
+
+def launch_installer_and_quit(new_dir: str, expected: str) -> None:
+    """Windows .exe build only: copy `new_dir` (version `expected`) over this app once it exits,
+    then restart it. check_last_update() tells the restarted app how it went."""
     dst = app_dir()
     exe = os.path.join(dst, EXE_NAME)
     bat = os.path.join(os.path.dirname(new_dir), "apply_update.bat")
@@ -115,6 +234,8 @@ def launch_installer_and_quit(new_dir: str) -> None:
         'robocopy "%HRS_NEW%" "%HRS_DST%" /E /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n'
         # robocopy: 0-7 = copied, 8+ = failed (then the unpacked update is kept)
         'set RC=%ERRORLEVEL%\r\n'
+        # the redirection comes first: "echo 8>file" would mean file handle 8
+        '>"%HRS_RESULT%" echo %RC%\r\n'
         'start "" "%HRS_EXE%"\r\n'
         # last: the unpacked update can be the folder this script is in
         'if %RC% LSS 8 rmdir /S /Q "%HRS_NEW%"\r\n'
@@ -122,10 +243,16 @@ def launch_installer_and_quit(new_dir: str) -> None:
     with open(bat, "w", encoding="ascii", newline="") as f:
         f.write(script)
     env = dict(os.environ, HRS_PID=str(os.getpid()), HRS_NEW=new_dir, HRS_DST=dst, HRS_EXE=exe,
+               HRS_RESULT=_result_path(),
                # the restarted .exe must not inherit this process's PyInstaller state
                PYINSTALLER_RESET_ENVIRONMENT="1")
     flags = 0
     if os.name == "nt":
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    subprocess.Popen(["cmd", "/c", bat], env=env, creationflags=flags, close_fds=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    record_pending_update(expected, dst, new_dir)
+    try:
+        subprocess.Popen(["cmd", "/c", bat], env=env, creationflags=flags, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        clear_pending_update()                   # nothing was started; the caller shows the error
+        raise

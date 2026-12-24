@@ -172,6 +172,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._downloadProgress.connect(self._on_download_progress)
         self._downloadDone.connect(self._on_download_done)
 
+        self._updating = False         # an update is downloading: the radio stays off
+        self._reinstall = False        # "Try again" after an update that didn't work
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.on_tick)
         self.timer.start(33)
@@ -188,8 +190,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._style_was not in (None, styles.DEFAULT, "standard"):
             self.apply_style_layout()     # last run ended in another style's layout: put the panels back
         self.apply_look()
-        if edition.should_offer_shortcuts(self.settings):
-            QtCore.QTimer.singleShot(1500, self._offer_shortcuts)
+        self._shortcutsFound.connect(self._on_shortcuts_found)
+        QtCore.QTimer.singleShot(1500, self._startup_questions)
         from . import display_panel                       # something to see: FM radio if a HackRF is there
         QtCore.QTimer.singleShot(600, lambda: display_panel.maybe_start_fm(self))
 
@@ -1092,6 +1094,52 @@ class MainWindow(QtWidgets.QMainWindow):
             self.gpu_lbl.setStyleSheet("color: #81c784")
         self.gpu_lbl.setToolTip(accel.summary() + "\nClick for details and settings.")
 
+    def _startup_questions(self):
+        """One at a time: did the last update work, then the shortcuts."""
+        if self._report_last_update():
+            return                               # updating again: this copy is about to close
+        if edition.should_offer_shortcuts(self.settings):
+            self._offer_shortcuts()
+            return
+        if updater.is_frozen():
+            edition.remember_copy(self.settings, sys.executable, __version__)
+        if edition.should_check_shortcuts(self.settings, __version__):
+            def work():
+                try:
+                    self._shortcutsFound.emit(edition.find_shortcuts_elsewhere())
+                except Exception:  # noqa: BLE001 - no PowerShell, timed out...: asked again next start
+                    pass
+            threading.Thread(target=work, name="find-shortcuts", daemon=True).start()
+
+    _shortcutsFound = QtCore.Signal(object)
+
+    def _on_shortcuts_found(self, found):
+        """The desktop icon or Start menu entry opens a different copy than this one: a new zip
+        unpacked beside the old folder leaves the old icon opening the old version."""
+        if not found:
+            edition.shortcuts_right(self.settings, __version__)
+            return
+        if self._updating or edition.was_declined(self.settings, found):
+            return
+        versions = [(edition.copy_version(self.settings, s.target), s.target) for s in found]
+        other, target = max(versions, key=lambda v: updater.parse_version(v[0]))
+        if updater.is_newer(other):
+            self.status(f"This is an older copy ({__version__}). Your {edition.APP_NAME} icon opens {other} in "
+                        f"{os.path.dirname(target)}.", 0)
+            return
+        gone = not os.path.exists(target)
+        what = "a copy that no longer exists" if gone else f"a different copy{f', version {other}' if other else ''}"
+        r = QtWidgets.QMessageBox.question(
+            self, edition.APP_NAME,
+            f"Your {edition.APP_NAME} desktop icon or Start menu entry opens {what}:\n{target}\n\n"
+            f"You are running version {__version__} from:\n{sys.executable}\n\n"
+            "Make it open this copy from now on?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.Yes)
+        if r != QtWidgets.QMessageBox.Yes:
+            edition.decline(self.settings, found)
+            return
+        self._run_shortcuts(work=lambda: edition.repoint_shortcuts([s.path for s in found]))
+
     def _offer_shortcuts(self):
         """First start on Windows (portable .exe or run_windows.bat): a Start menu entry is
         always added; the desktop icon only if wanted. Asked once, never again."""
@@ -1112,16 +1160,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     _shortcutsDone = QtCore.Signal(str)
 
-    def _run_shortcuts(self, desktop: bool, done=None):
+    def _run_shortcuts(self, desktop: bool = False, done=None, work=None):
         """Makes the shortcuts in a thread (PowerShell takes a second or two to start)."""
         if not getattr(self, "_shortcuts_hooked", False):
             self._shortcuts_hooked = True
             self._shortcutsDone.connect(self._on_shortcuts_done)
         self._shortcuts_cb = done
-
-        def work():
-            self._shortcutsDone.emit(edition.create_shortcuts(desktop=desktop, start_menu=True))
-        threading.Thread(target=work, name="shortcuts", daemon=True).start()
+        work = work or (lambda: edition.create_shortcuts(desktop=desktop, start_menu=True))
+        threading.Thread(target=lambda: self._shortcutsDone.emit(work()), name="shortcuts", daemon=True).start()
 
     def _on_shortcuts_done(self, msg: str):
         self.status(msg, 10000)
@@ -1490,15 +1536,60 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._updateFailed.emit(f"{type(e).__name__}: {e}", quiet)
         threading.Thread(target=work, daemon=True).start()
 
+    def _report_last_update(self) -> bool:
+        """Says so if the last update didn't work. True if it is being installed again right now."""
+        if not (updater.is_frozen() and os.name == "nt"):
+            return False
+        r = updater.check_last_update()
+        if r is None:
+            return False
+        if r.status == "ok":
+            updater.clear_pending_update()
+            self.status(f"Updated to {__version__}.", 10000)
+            return False
+        choice = self._ask_update_problem(updater.describe_problem(r))
+        if choice == "page":
+            updater.clear_pending_update()       # the user takes it from here
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(updater.RELEASES_PAGE))
+            return False
+        if choice != "retry":
+            # a half-copied or still running update must come up again on the next start; after
+            # the others this copy is simply the old version, and the daily check offers the update
+            if r.status not in ("incomplete", "unfinished"):
+                updater.clear_pending_update()
+            return False
+        if r.can_retry_from_disk():
+            self._install_and_quit(r.new_dir, r.expected)
+            return True
+        self._reinstall = True
+        self.check_updates(quiet=False)
+        return True
+
+    def _ask_update_problem(self, text: str) -> str:
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Update didn't finish", text, parent=self)
+        retry = box.addButton("Try again", QtWidgets.QMessageBox.AcceptRole)
+        page = box.addButton("Open the releases page", QtWidgets.QMessageBox.ActionRole)
+        later = box.addButton("Not now", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(retry)
+        box.setEscapeButton(later)
+        box.exec()
+        return {retry: "retry", page: "page"}.get(box.clickedButton(), "later")
+
     def _on_update_failed(self, msg: str, quiet: bool):
         self._checking = False
-        if not quiet:
+        reinstall, self._reinstall = self._reinstall, False
+        if not quiet or reinstall:
             QtWidgets.QMessageBox.warning(self, "Check for updates", f"Couldn't reach GitHub.\n\n{msg}")
 
     def _on_update_found(self, rel, quiet: bool):
         self._checking = False
         self.settings.setValue("last_update_check", time.time())
-        if not updater.is_newer(rel.version):
+        # "Try again" after a failed update: also when this version is only partly installed
+        reinstall, self._reinstall = self._reinstall, False
+        if reinstall and rel.asset_url and not updater.is_newer(__version__, rel.version):
+            self._start_download(rel)
+            return
+        if not updater.is_newer(rel.version) and not reinstall:
             if not quiet:
                 QtWidgets.QMessageBox.information(
                     self, "Check for updates", f"You have the latest version ({__version__}).")
@@ -1522,6 +1613,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _start_download(self, rel):
         self._dl_cancel = False
+        self._dl_version = rel.version
         dlg = QtWidgets.QProgressDialog("Downloading update…", "Cancel", 0, 100, self)
         dlg.setWindowTitle("HackRF Studio update")
         dlg.setWindowModality(QtCore.Qt.WindowModal)
@@ -1576,8 +1668,11 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self._dl_cancel:
                 QtWidgets.QMessageBox.warning(self, "Update failed", err)
             return
+        self._install_and_quit(new_dir, self._dl_version)
+
+    def _install_and_quit(self, new_dir: str, version: str):
         try:
-            updater.launch_installer_and_quit(new_dir)
+            updater.launch_installer_and_quit(new_dir, version)
         except Exception as e:
             self._set_updating(False)
             QtWidgets.QMessageBox.warning(self, "Update failed", f"{type(e).__name__}: {e}")

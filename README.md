@@ -110,7 +110,7 @@
 2. Unzip the whole folder somewhere to keep it, for example `%LOCALAPPDATA%\Programs\HackRF Studio` (right-click the zip → *Extract All*; don't run it from inside the zip), then run **HackRF Studio.exe** in that folder. Nothing else to install.
 3. On the first start the app adds itself to the Start menu and asks whether you'd also like a **desktop icon**. Changed your mind later? *Tools → Create desktop icon*.
 4. On a PC that has never used a HackRF, see *READ ME FIRST.txt* in the zip for the one-time USB driver step (Zadig → WinUSB).
-5. Later versions: **Help → Check for updates** installs them with one click (the app also checks quietly once a day).
+5. Later versions: **Help → Check for updates** installs them with one click (the app also checks quietly once a day). If an update doesn't go through, the app says so on the next start and offers to try again. If you unzip a new version into a different folder instead, run it once from there: it offers to point your desktop icon and Start menu entry at the new copy.
 
 **Standard or GPU?** Both are the same app. The GPU edition installs next to the standard one, in its own folder with its own shortcuts, settings and updates, so you can keep both and compare; the frequency list, lockouts and recordings are shared. Without a usable NVIDIA card it simply runs everything on the processor. *Tools → GPU acceleration* shows the card, each job's timing, an on/off switch and *Measure again*.
 
