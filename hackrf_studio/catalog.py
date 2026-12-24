@@ -16,7 +16,7 @@ MODE_TEXT = {
     "ADSB": "ADS-B decoder (aircraft map)", "AIS": "AIS decoder (ship map)", "VIEW": "Spectrum view only",
     "FPV": "Analog FPV video viewer", "RID": "Drone Remote ID receiver (map)",
     "SENSOR": "Sensors tab: weather stations, tire pressure (TPMS) and other sensors",
-    "METER": "Utility meters tab: electric, gas and water meter readings (unencrypted ERT / R900)",
+    "METER": "Sensors && meters tab, Utility meters page: electric, gas and water meter readings (unencrypted ERT / R900)",
     "SONDE": "Weather balloons tab: radiosonde tracking",
     "ACARS": "ACARS tab: airliner text messages",
     "LORA": "LoRa / Meshtastic tab",
@@ -26,8 +26,8 @@ MODE_TEXT = {
     "PTC": "Railroad & vehicles tab: PTC activity",
     "TOLL": "Railroad & vehicles tab: toll tag activity (no tag IDs)",
     "FOB": "Railroad & vehicles tab: key fob presses (no codes)",
-    "TRUNK": "Trunking tab: control channel, talkgroups and call log",
-    "CAM": "Camera finder tab: video transmitters and Wi-Fi cameras",
+    "TRUNK": "Trunk scanner tab, P25 control channel monitor page: control channel, talkgroups and call log",
+    "CAM": "Signal finder tab, Hidden cameras page: video transmitters and Wi-Fi cameras",
     "GPS": "Spectrum view (GPS is below the noise; it only shows as a slight rise)",
 }
 
@@ -48,7 +48,7 @@ DECODER_TEXT = {
     "FPV": "Analog FPV video picture",
     "RID": "Drone Remote ID, to the map",
     "SENSOR": "Sensors tab: weather stations, tire pressure (TPMS) and other sensors",
-    "METER": "Utility meters tab: electric, gas and water meter readings (unencrypted ERT / R900)",
+    "METER": "Sensors && meters tab, Utility meters page: electric, gas and water meter readings (unencrypted ERT / R900)",
     "SONDE": "Weather balloons tab: radiosonde tracking",
     "ACARS": "ACARS tab: airliner text messages",
     "LORA": "LoRa / Meshtastic tab",
@@ -58,8 +58,8 @@ DECODER_TEXT = {
     "PTC": "Railroad & vehicles tab: PTC activity",
     "TOLL": "Railroad & vehicles tab: toll tag activity (no tag IDs)",
     "FOB": "Railroad & vehicles tab: key fob presses (no codes)",
-    "TRUNK": "Trunking tab: control channel, talkgroups and call log",
-    "CAM": "Camera finder tab: video transmitters and Wi-Fi cameras",
+    "TRUNK": "Trunk scanner tab, P25 control channel monitor page: control channel, talkgroups and call log",
+    "CAM": "Signal finder tab, Hidden cameras page: video transmitters and Wi-Fi cameras",
 }
 
 
